@@ -1158,7 +1158,8 @@ public class TransportSearchAction extends HandledTransportAction<SearchRequest,
         ResolvedIndices.Local.Concrete localConcreteIndices = resolveLocalIndices(
             requestedIndices.localOriginalIndices,
             clusterState,
-            new SearchTimeProvider(searchRequest.getOrCreateAbsoluteStartMillis(), System.nanoTime(), System::nanoTime)
+            new SearchTimeProvider(searchRequest.getOrCreateAbsoluteStartMillis(), System.nanoTime(), System::nanoTime),
+            requestedIndices.searchContextId
         );
 
         return ResolvedIndices.of(localConcreteIndices).withRemoteIndices(requestedIndices.remoteClusterIndices);
@@ -1185,11 +1186,23 @@ public class TransportSearchAction extends HandledTransportAction<SearchRequest,
     private ResolvedIndices.Local.Concrete resolveLocalIndices(
         OriginalIndices localIndices,
         ClusterState clusterState,
-        SearchTimeProvider timeProvider
+        SearchTimeProvider timeProvider,
+        @Nullable SearchContextId searchContext
     ) {
         if (localIndices == null) {
             // don't search on any local index (happens when only remote indices were specified)
             return ResolvedIndices.Local.Concrete.empty();
+        }
+        if (searchContext != null) {
+            // A PIT records concrete index identities, not expressions to resolve against current metadata.
+            Index[] pitIndices = searchContext.shards()
+                .entrySet()
+                .stream()
+                .filter(entry -> Strings.isEmpty(entry.getValue().getClusterAlias()))
+                .map(entry -> entry.getKey().getIndex())
+                .distinct()
+                .toArray(Index[]::new);
+            return ResolvedIndices.Local.Concrete.of(pitIndices);
         }
         return indexNameExpressionResolver.concreteResolvedIndices(clusterState, localIndices, timeProvider.getAbsoluteStartMillis());
     }
@@ -1217,12 +1230,13 @@ public class TransportSearchAction extends HandledTransportAction<SearchRequest,
         final Map<String, AliasFilter> aliasFilter;
         final Map<String, Set<String>> indexRoutings;
 
+        final ResolvedIndices.Local.Concrete indices = resolveLocalIndices(localIndices, clusterState, timeProvider, searchContext);
         final String[] concreteLocalIndices;
         if (searchContext != null) {
             assert searchRequest.pointInTimeBuilder() != null;
             aliasFilter = searchContext.aliasFilter();
             indexRoutings = Collections.emptyMap();
-            concreteLocalIndices = localIndices == null ? new String[0] : localIndices.indices();
+            concreteLocalIndices = indices.namesAsArray();
             localShardIterators = getLocalLocalShardsIteratorFromPointInTime(
                 clusterState,
                 localIndices,
@@ -1231,7 +1245,6 @@ public class TransportSearchAction extends HandledTransportAction<SearchRequest,
                 searchRequest.pointInTimeBuilder().getKeepAlive()
             );
         } else {
-            ResolvedIndices.Local.Concrete indices = resolveLocalIndices(localIndices, clusterState, timeProvider);
             Map<String, Set<String>> routingMap = indexNameExpressionResolver.resolveSearchRouting(
                 clusterState,
                 searchRequest.routing(),
@@ -1685,7 +1698,7 @@ public class TransportSearchAction extends HandledTransportAction<SearchRequest,
     static Map<String, OriginalIndices> getIndicesFromSearchContexts(SearchContextId searchContext, IndicesOptions indicesOptions) {
         final Map<String, Set<String>> indices = new HashMap<>();
         for (Map.Entry<ShardId, SearchContextIdForNode> entry : searchContext.shards().entrySet()) {
-            String clusterAlias = entry.getValue().getClusterAlias() == null
+            String clusterAlias = Strings.isEmpty(entry.getValue().getClusterAlias())
                 ? RemoteClusterAware.LOCAL_CLUSTER_GROUP_KEY
                 : entry.getValue().getClusterAlias();
             indices.computeIfAbsent(clusterAlias, k -> new HashSet<>()).add(entry.getKey().getIndexName());

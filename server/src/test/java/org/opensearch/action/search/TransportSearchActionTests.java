@@ -106,6 +106,7 @@ import org.opensearch.search.collapse.CollapseBuilder;
 import org.opensearch.search.internal.AliasFilter;
 import org.opensearch.search.internal.InternalSearchResponse;
 import org.opensearch.search.internal.SearchContext;
+import org.opensearch.search.internal.ShardSearchContextId;
 import org.opensearch.search.pipeline.SearchPipelineService;
 import org.opensearch.search.sort.SortBuilders;
 import org.opensearch.tasks.CancellableTask;
@@ -1973,7 +1974,17 @@ public class TransportSearchActionTests extends OpenSearchTestCase {
             .numberOfShards(1)
             .numberOfReplicas(1);
         ClusterState clusterState = ClusterState.builder(ClusterName.DEFAULT)
-            .metadata(Metadata.builder().put(indexA1).put(indexA2))
+            .metadata(
+                Metadata.builder()
+                    .put(indexA1)
+                    .put(indexA2)
+                    .put(
+                        IndexMetadata.builder("idx")
+                            .settings(settings(Version.CURRENT).put(IndexMetadata.SETTING_INDEX_UUID, "replacement"))
+                            .numberOfShards(1)
+                            .numberOfReplicas(0)
+                    )
+            )
             .build();
 
         ClusterService clusterService = mock(ClusterService.class);
@@ -2040,12 +2051,36 @@ public class TransportSearchActionTests extends OpenSearchTestCase {
             }
 
             {
-                // The generated pitId will contain the indices "idx" and "idy"
+                // The PIT records the original UUID of "idx" and an index absent from current metadata, "idy".
                 String pitId = PitTestsUtil.getPitId();
                 SearchSourceBuilder searchSourceBuilder = new SearchSourceBuilder();
                 searchSourceBuilder.pointInTimeBuilder(new PointInTimeBuilder(pitId));
-                ResolvedIndices resolvedIndices = action.resolveIndices(new SearchRequest().source(searchSourceBuilder));
+                ResolvedIndices resolvedIndices = action.resolveIndices(
+                    new SearchRequest().indicesOptions(IndicesOptions.strictExpandOpen()).source(searchSourceBuilder)
+                );
                 assertEquals(ResolvedIndices.of("idx", "idy"), resolvedIndices);
+                var concrete = (ResolvedIndices.Local.Concrete) resolvedIndices.local();
+                assertEquals(Set.of(new Index("idx", "uuid1"), new Index("idy", "uuid2")), concrete.concreteIndices());
+            }
+
+            {
+                var local = new SearchAsyncActionTests.TestSearchPhaseResult(new ShardSearchContextId("local", 1), null);
+                local.setSearchShardTarget(new SearchShardTarget("node_1", new ShardId("idx", "uuid1", 0), null, null));
+                var remote = new SearchAsyncActionTests.TestSearchPhaseResult(new ShardSearchContextId("remote", 2), null);
+                remote.setSearchShardTarget(new SearchShardTarget("node_2", new ShardId("idx", "remote_uuid", 0), "remote1", null));
+                String pitId = SearchContextId.encode(List.of(local, remote), Map.of(), Version.CURRENT);
+                ResolvedIndices resolvedIndices = action.resolveIndices(
+                    new SearchRequest().source(new SearchSourceBuilder().pointInTimeBuilder(new PointInTimeBuilder(pitId)))
+                );
+                var concrete = (ResolvedIndices.Local.Concrete) resolvedIndices.local();
+                assertEquals(Set.of(new Index("idx", "uuid1")), concrete.concreteIndices());
+                assertEquals(
+                    ResolvedIndices.of("idx")
+                        .withRemoteIndices(
+                            Map.of("remote1", new OriginalIndices(new String[] { "idx" }, IndicesOptions.LENIENT_EXPAND_OPEN))
+                        ),
+                    resolvedIndices
+                );
             }
 
             {
