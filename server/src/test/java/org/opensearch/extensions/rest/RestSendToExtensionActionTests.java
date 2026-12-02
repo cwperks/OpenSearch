@@ -140,7 +140,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
     public void testRestSendToExtensionAction() throws Exception {
         RegisterRestActionsRequest registerRestActionRequest = new RegisterRestActionsRequest(
             "uniqueid1",
-            List.of("GET /foo foo", "PUT /bar bar", "POST /baz baz"),
+            List.of("GET /foo cluster:foo", "PUT /bar cluster:bar", "POST /baz cluster:baz"),
             List.of("GET /deprecated/foo foo_deprecated", "Its deprecated")
         );
         RestSendToExtensionAction restSendToExtensionAction = new RestSendToExtensionAction(
@@ -173,7 +173,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
     public void testRestSendToExtensionActionWithNamedRoute() throws Exception {
         RegisterRestActionsRequest registerRestActionRequest = new RegisterRestActionsRequest(
             "uniqueid1",
-            List.of("GET /foo foo", "PUT /bar bar", "POST /baz baz"),
+            List.of("GET /foo cluster:foo", "PUT /bar cluster:bar", "POST /baz cluster:baz"),
             List.of("GET /deprecated/foo foo_deprecated", "It's deprecated!")
         );
         RestSendToExtensionAction restSendToExtensionAction = new RestSendToExtensionAction(
@@ -187,11 +187,11 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
         assertEquals("uniqueid1:send_to_extension_action", restSendToExtensionAction.getName());
         List<NamedRoute> expected = new ArrayList<>();
         String uriPrefix = "/_extensions/_uniqueid1";
-        NamedRoute nr1 = new NamedRoute.Builder().method(Method.GET).path(uriPrefix + "/foo").uniqueName("foo").build();
+        NamedRoute nr1 = new NamedRoute.Builder().method(Method.GET).path(uriPrefix + "/foo").uniqueName("cluster:foo").build();
 
-        NamedRoute nr2 = new NamedRoute.Builder().method(Method.PUT).path(uriPrefix + "/bar").uniqueName("bar").build();
+        NamedRoute nr2 = new NamedRoute.Builder().method(Method.PUT).path(uriPrefix + "/bar").uniqueName("cluster:bar").build();
 
-        NamedRoute nr3 = new NamedRoute.Builder().method(Method.POST).path(uriPrefix + "/baz").uniqueName("baz").build();
+        NamedRoute nr3 = new NamedRoute.Builder().method(Method.POST).path(uriPrefix + "/baz").uniqueName("cluster:baz").build();
 
         expected.add(nr1);
         expected.add(nr2);
@@ -216,9 +216,9 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
         RegisterRestActionsRequest registerRestActionRequest = new RegisterRestActionsRequest(
             "uniqueid1",
             List.of(
-                "GET /foo foo cluster:admin/opensearch/abc/foo",
-                "PUT /bar bar cluster:admin/opensearch/jkl/bar,cluster:admin/opendistro/mno/bar*",
-                "POST /baz baz cluster:admin/opensearch/xyz/baz"
+                "GET /foo cluster:foo cluster:admin/opensearch/abc/foo",
+                "PUT /bar cluster:bar cluster:admin/opensearch/jkl/bar,cluster:admin/opendistro/mno/bar*",
+                "POST /baz cluster:baz cluster:admin/opensearch/xyz/baz"
             ),
             List.of("GET /deprecated/foo foo_deprecated cluster:admin/opensearch/abc/foo_deprecated", "It's deprecated!")
         );
@@ -235,17 +235,17 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
         String uriPrefix = "/_extensions/_uniqueid1";
         NamedRoute nr1 = new NamedRoute.Builder().method(Method.GET)
             .path(uriPrefix + "/foo")
-            .uniqueName("foo")
+            .uniqueName("cluster:foo")
             .legacyActionNames(Set.of("cluster:admin/opensearch/abc/foo"))
             .build();
         NamedRoute nr2 = new NamedRoute.Builder().method(Method.PUT)
             .path(uriPrefix + "/bar")
-            .uniqueName("bar")
+            .uniqueName("cluster:bar")
             .legacyActionNames(Set.of("cluster:admin/opensearch/jkl/bar", "cluster:admin/opendistro/mno/bar*"))
             .build();
         NamedRoute nr3 = new NamedRoute.Builder().method(Method.POST)
             .path(uriPrefix + "/baz")
-            .uniqueName("baz")
+            .uniqueName("cluster:baz")
             .legacyActionNames(Set.of("cluster:admin/opensearch/xyz/baz"))
             .build();
 
@@ -292,7 +292,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
     public void testRestSendToExtensionMultipleNamedRoutesWithSameName() throws Exception {
         RegisterRestActionsRequest registerRestActionRequest = new RegisterRestActionsRequest(
             "uniqueid1",
-            List.of("GET /foo foo", "PUT /bar foo"),
+            List.of("GET /foo cluster:foo", "PUT /bar cluster:foo"),
             List.of()
         );
         expectThrows(
@@ -310,7 +310,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
     public void testRestSendToExtensionMultipleNamedRoutesWithSameLegacyActionName() throws Exception {
         RegisterRestActionsRequest registerRestActionRequest = new RegisterRestActionsRequest(
             "uniqueid1",
-            List.of("GET /foo foo cluster:admin/opensearch/abc/foo", "PUT /bar bar cluster:admin/opensearch/abc/foo"),
+            List.of("GET /foo cluster:foo cluster:admin/opensearch/abc/foo", "PUT /bar cluster:bar cluster:admin/opensearch/abc/foo"),
             List.of()
         );
         expectThrows(
@@ -346,7 +346,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
     public void testRestSendToExtensionMultipleRoutesWithSameMethodAndPathWithDifferentPathParams() throws Exception {
         RegisterRestActionsRequest registerRestActionRequest = new RegisterRestActionsRequest(
             "uniqueid1",
-            List.of("GET /foo/{path_param1} fooWithParam", "GET /foo/{path_param2} listFooWithParam"),
+            List.of("GET /foo/{path_param1} cluster:fooWithParam", "GET /foo/{path_param2} cluster:listFooWithParam"),
             List.of()
         );
         expectThrows(
@@ -364,7 +364,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
     public void testRestSendToExtensionMultipleRoutesWithSameMethodAndPathWithPathParams() {
         RegisterRestActionsRequest registerRestActionRequest = new RegisterRestActionsRequest(
             "uniqueid1",
-            List.of("GET /foo/{path_param} fooWithParam", "GET /foo/{path_param}/list listFooWithParam"),
+            List.of("GET /foo/{path_param} cluster:fooWithParam", "GET /foo/{path_param}/list cluster:listFooWithParam"),
             List.of()
         );
 
@@ -384,14 +384,19 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
     public void testRestSendToExtensionWithNamedRouteCollidingWithDynamicTransportAction() throws Exception {
         DynamicActionRegistry dynamicActionRegistry = actionModule.getDynamicActionRegistry();
         ActionFilters emptyFilters = new ActionFilters(Collections.emptySet());
-        ExtensionAction testExtensionAction = new ExtensionAction("extensionId", "test:action/name");
-        ExtensionTransportAction testExtensionTransportAction = new ExtensionTransportAction("test:action/name", emptyFilters, null, null);
+        ExtensionAction testExtensionAction = new ExtensionAction("extensionId", "cluster:test/action/name");
+        ExtensionTransportAction testExtensionTransportAction = new ExtensionTransportAction(
+            "cluster:test/action/name",
+            emptyFilters,
+            null,
+            null
+        );
         assertNull(dynamicActionRegistry.get(testExtensionAction));
         dynamicActionRegistry.registerDynamicAction(testExtensionAction, testExtensionTransportAction);
 
         RegisterRestActionsRequest registerRestActionRequest = new RegisterRestActionsRequest(
             "uniqueid1",
-            List.of("GET /foo test:action/name"),
+            List.of("GET /foo cluster:test/action/name"),
             List.of()
         );
 
@@ -430,7 +435,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
     public void testRestSendToExtensionActionFilterHeaders() throws Exception {
         RegisterRestActionsRequest registerRestActionRequest = new RegisterRestActionsRequest(
             "uniqueid1",
-            List.of("GET /foo foo", "PUT /bar bar", "POST /baz baz"),
+            List.of("GET /foo cluster:foo", "PUT /bar cluster:bar", "POST /baz cluster:baz"),
             List.of("GET /deprecated/foo foo_deprecated", "It's deprecated!")
         );
         RestSendToExtensionAction restSendToExtensionAction = new RestSendToExtensionAction(

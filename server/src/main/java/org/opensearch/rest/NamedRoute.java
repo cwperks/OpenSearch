@@ -10,6 +10,7 @@ package org.opensearch.rest;
 
 import org.opensearch.OpenSearchException;
 import org.opensearch.common.annotation.PublicApi;
+import org.opensearch.common.logging.DeprecationLogger;
 import org.opensearch.transport.TransportService;
 
 import java.util.HashSet;
@@ -26,6 +27,8 @@ import static java.util.Objects.requireNonNull;
 @PublicApi(since = "2.7.0")
 public class NamedRoute extends RestHandler.Route {
 
+    private static final DeprecationLogger DEPRECATION_LOGGER = DeprecationLogger.getLogger(NamedRoute.class);
+    private static final String CLUSTER_PREFIX = "cluster:";
     private static final String VALID_ACTION_NAME_PATTERN = "^[a-zA-Z0-9:/*_]*$";
     static final int MAX_LENGTH_OF_ACTION_NAME = 250;
 
@@ -70,7 +73,8 @@ public class NamedRoute extends RestHandler.Route {
         }
 
         /**
-         * Sets the name for the route.
+         * Sets the name for the route's cluster-level permission check.
+         * Use a {@code cluster:} prefix and a nonempty suffix.
          *
          * @param name the name for the route
          * @return the builder instance
@@ -159,6 +163,13 @@ public class NamedRoute extends RestHandler.Route {
                     + " 'a-z', 'A-Z', '0-9', ':', '/', '*', '_' and be less than "
                     + MAX_LENGTH_OF_ACTION_NAME
                     + " characters"
+            );
+        }
+        if (builder.uniqueName.startsWith(CLUSTER_PREFIX) == false || builder.uniqueName.length() == CLUSTER_PREFIX.length()) {
+            DEPRECATION_LOGGER.deprecate(
+                "named_route_cluster_prefix_" + builder.uniqueName,
+                "Named REST route [{}] must use a name starting with [cluster:] and a nonempty suffix in a future release.",
+                builder.uniqueName
             );
         }
         this.uniqueName = builder.uniqueName;
