@@ -59,7 +59,7 @@ public class NamedRouteTests extends OpenSearchTestCase {
 
     public void testNamedRouteWithValidActionName() {
         try {
-            NamedRoute r = new NamedRoute.Builder().method(GET).path("foo/bar").uniqueName("foo:bar").build();
+            NamedRoute r = new NamedRoute.Builder().method(GET).path("foo/bar").uniqueName("cluster:foo").build();
         } catch (OpenSearchException e) {
             fail("Did not expect NamedRoute to throw exception on valid action name");
         }
@@ -67,7 +67,7 @@ public class NamedRouteTests extends OpenSearchTestCase {
 
     public void testNamedRouteWithValidActionNameWithForwardSlash() {
         try {
-            NamedRoute r = new NamedRoute.Builder().method(GET).path("foo/bar").uniqueName("foo:bar:baz").build();
+            NamedRoute r = new NamedRoute.Builder().method(GET).path("foo/bar").uniqueName("cluster:foo/bar").build();
         } catch (OpenSearchException e) {
             fail("Did not expect NamedRoute to throw exception on valid action name");
         }
@@ -75,7 +75,7 @@ public class NamedRouteTests extends OpenSearchTestCase {
 
     public void testNamedRouteWithValidActionNameWithWildcard() {
         try {
-            NamedRoute r = new NamedRoute.Builder().method(GET).path("foo/bar").uniqueName("foo:bar/*").build();
+            NamedRoute r = new NamedRoute.Builder().method(GET).path("foo/bar").uniqueName("cluster:foo/*").build();
         } catch (OpenSearchException e) {
             fail("Did not expect NamedRoute to throw exception on valid action name");
         }
@@ -83,7 +83,7 @@ public class NamedRouteTests extends OpenSearchTestCase {
 
     public void testNamedRouteWithValidActionNameWithUnderscore() {
         try {
-            NamedRoute r = new NamedRoute.Builder().method(GET).path("foo/bar").uniqueName("foo:bar_baz").build();
+            NamedRoute r = new NamedRoute.Builder().method(GET).path("foo/bar").uniqueName("cluster:foo_bar").build();
         } catch (OpenSearchException e) {
             fail("Did not expect NamedRoute to throw exception on valid action name");
         }
@@ -91,50 +91,45 @@ public class NamedRouteTests extends OpenSearchTestCase {
 
     public void testNamedRouteWithNullLegacyActionNames() {
         try {
-            NamedRoute r = new NamedRoute.Builder().method(GET).path("foo/bar").uniqueName("foo:bar").legacyActionNames(null).build();
+            NamedRoute r = new NamedRoute.Builder().method(GET).path("foo/bar").uniqueName("cluster:foo").legacyActionNames(null).build();
             assertTrue(r.actionNames().isEmpty());
         } catch (OpenSearchException e) {
             fail("Did not expect NamedRoute to pass with an invalid legacy action name");
         }
     }
 
-    public void testNamedRouteWithClusterPermissions() {
-        Set<String> permissions = Set.of("cluster:admin/reports/get", "cluster:monitor/health");
+    public void testNamedRouteWithLegacyActionNames() {
+        Set<String> permissions = Set.of("cluster:admin/reports/get", "indices:data/read/search");
         NamedRoute route = new NamedRoute.Builder().method(GET)
             .path("foo/bar")
-            .uniqueName("foo:bar")
+            .uniqueName("cluster:foo")
             .legacyActionNames(permissions)
             .build();
         assertEquals(permissions, route.actionNames());
     }
 
-    public void testNamedRouteRejectsNonClusterPermissions() {
-        for (String permission : new String[] {
-            "indices:data/read/search",
-            "internal:test",
-            "report_instance:get",
-            "cluster_extra:get",
-            "cluster:",
-            "foo:bar-legacy" }) {
-            OpenSearchException e = expectThrows(
-                OpenSearchException.class,
-                () -> new NamedRoute.Builder().method(GET)
-                    .path("foo/bar")
-                    .uniqueName("foo:bar")
-                    .legacyActionNames(Set.of("cluster:admin/reports/get", permission))
-                    .build()
-            );
-            assertEquals(
-                "Invalid REST permission [" + permission + "]. Expected a cluster action name starting with [cluster:]",
-                e.getMessage()
+    public void testNamedRouteWarnsAboutNonClusterNames() {
+        for (String name : new String[] { "security:obo/create", "indices:data/read/search", "cluster_extra:foo", "cluster:" }) {
+            NamedRoute route = new NamedRoute.Builder().method(GET).path("foo/bar").uniqueName(name).build();
+            assertEquals(name, route.name());
+            assertWarnings(
+                "Named REST route [" + name + "] must use a name starting with [cluster:] and a nonempty suffix in a future release."
             );
         }
+    }
+
+    public void testNamedRouteWithInvalidLegacyActionNames() {
+        OpenSearchException e = expectThrows(
+            OpenSearchException.class,
+            () -> new NamedRoute.Builder().method(GET).path("foo/bar").uniqueName("cluster:foo").legacyActionNames(Set.of("foo:bar-legacy"))
+        );
+        assertTrue(e.getMessage().contains("Invalid action name [foo:bar-legacy]. It must start with one of:"));
     }
 
     public void testNamedRouteWithHandler() {
         Function<RestRequest, RestResponse> fooHandler = restRequest -> null;
         try {
-            NamedRoute r = new NamedRoute.Builder().method(GET).path("foo/bar").uniqueName("foo:bar_baz").handler(fooHandler).build();
+            NamedRoute r = new NamedRoute.Builder().method(GET).path("foo/bar").uniqueName("cluster:foo_bar").handler(fooHandler).build();
             assertEquals(r.handler(), fooHandler);
         } catch (OpenSearchException e) {
             fail("Did not expect NamedRoute to throw exception");
@@ -142,7 +137,11 @@ public class NamedRouteTests extends OpenSearchTestCase {
     }
 
     public void testNamedRouteWithProperties() {
-        NamedRoute route = new NamedRoute.Builder().method(GET).path("foo/bar").uniqueName("foo:bar").properties(ADMINISTRATIVE).build();
+        NamedRoute route = new NamedRoute.Builder().method(GET)
+            .path("foo/bar")
+            .uniqueName("cluster:foo")
+            .properties(ADMINISTRATIVE)
+            .build();
 
         assertTrue(route.hasProperty(ADMINISTRATIVE));
     }

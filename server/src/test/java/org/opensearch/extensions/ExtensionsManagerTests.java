@@ -501,7 +501,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
             new Extension("firstExtension", uniqueIdStr, "127.0.0.0", "9300", "0.0.7", "3.0.0", "3.0.0", List.of(), null)
         );
 
-        List<String> actionsList = List.of("GET /foo foo", "PUT /bar bar", "POST /baz baz");
+        List<String> actionsList = List.of("GET /foo cluster:foo", "PUT /bar cluster:bar", "POST /baz cluster:baz");
         List<String> deprecatedActionsList = List.of("GET /deprecated/foo foo_deprecated", "It's deprecated!");
         RegisterRestActionsRequest registerActionsRequest = new RegisterRestActionsRequest(uniqueIdStr, actionsList, deprecatedActionsList);
         TransportResponse response = extensionsManager.getRestActionsRequestHandler()
@@ -529,7 +529,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
         ExtensionsManager extensionsManager = new ExtensionsManager(Set.of(), identityService);
         initialize(extensionsManager);
 
-        List<String> actionsList = List.of("GET /foo foo", "PUT /bar bar", "POST /baz baz");
+        List<String> actionsList = List.of("GET /foo cluster:foo", "PUT /bar cluster:bar", "POST /baz cluster:baz");
         List<String> deprecatedActionsList = List.of("GET /deprecated/foo foo_deprecated", "It's deprecated!");
         for (int i = 0; i < 2; i++) {
             String uniqueIdStr = "uniqueid-%d" + i;
