@@ -240,6 +240,7 @@ import org.opensearch.plugins.DiscoveryPlugin;
 import org.opensearch.plugins.EnginePlugin;
 import org.opensearch.plugins.ExtensionAwarePlugin;
 import org.opensearch.plugins.FieldFilterProvider;
+import org.opensearch.plugins.FieldMappingsLookup;
 import org.opensearch.plugins.IdentityAwarePlugin;
 import org.opensearch.plugins.IdentityPlugin;
 import org.opensearch.plugins.IndexStorePlugin;
@@ -1214,6 +1215,7 @@ public class Node implements Closeable {
 
             final DefaultPluginComponentRegistry pluginComponentRegistry = new DefaultPluginComponentRegistry();
             pluginComponentRegistry.register(new FieldFilterProvider(indicesService.getFieldFilter()));
+            pluginComponentRegistry.register(new FieldMappingsLookup(settings));
             pluginComponentRegistry.register(dataFormatRegistry);
             final List<Object> pluginComponents = new ArrayList<>();
             for (Plugin p : pluginsService.filterPlugins(Plugin.class)) {
