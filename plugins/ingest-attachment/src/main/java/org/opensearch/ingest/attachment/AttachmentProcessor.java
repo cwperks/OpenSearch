@@ -32,6 +32,7 @@
 
 package org.opensearch.ingest.attachment;
 
+import org.apache.tika.exception.TikaException;
 import org.apache.tika.exception.ZeroByteFileException;
 import org.apache.tika.langdetect.optimaize.OptimaizeLangDetector;
 import org.apache.tika.language.detect.LanguageResult;
@@ -43,6 +44,7 @@ import org.opensearch.ingest.AbstractProcessor;
 import org.opensearch.ingest.IngestDocument;
 import org.opensearch.ingest.Processor;
 
+import java.io.IOException;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -96,6 +98,10 @@ public final class AttachmentProcessor extends AbstractProcessor {
 
     @Override
     public IngestDocument execute(IngestDocument ingestDocument) {
+        return execute(ingestDocument, TikaImpl::parse);
+    }
+
+    IngestDocument execute(IngestDocument ingestDocument, DocumentParser parser) {
         Map<String, Object> additionalFields = new HashMap<>();
 
         byte[] input = ingestDocument.getFieldValueAsBytes(field, ignoreMissing);
@@ -120,10 +126,17 @@ public final class AttachmentProcessor extends AbstractProcessor {
         Metadata metadata = new Metadata();
         String parsedContent = "";
         try {
-            parsedContent = TikaImpl.parse(input, metadata, indexedChars);
+            parsedContent = parser.parse(input, metadata, indexedChars);
         } catch (ZeroByteFileException e) {
             // tika 1.17 throws an exception when the InputStream has 0 bytes.
             // previously, it did not mind. This is here to preserve that behavior.
+        } catch (NoClassDefFoundError e) {
+            // Keep the Error out of the cause chain so executor error handling cannot treat it as fatal.
+            throw new OpenSearchParseException(
+                "Error parsing document in field [{}]: unavailable parser dependency [{}]",
+                field,
+                e.getMessage()
+            );
         } catch (Exception e) {
             throw new OpenSearchParseException("Error parsing document in field [{}]", e, field);
         }
@@ -272,6 +285,11 @@ public final class AttachmentProcessor extends AbstractProcessor {
                 indexedCharsField
             );
         }
+    }
+
+    @FunctionalInterface
+    interface DocumentParser {
+        String parse(byte[] content, Metadata metadata, int limit) throws IOException, TikaException;
     }
 
     enum Property {

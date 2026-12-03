@@ -209,6 +209,29 @@ public class AttachmentProcessorTests extends OpenSearchTestCase {
         assertThat(e.getDetailedMessage(), containsString("document is encrypted"));
     }
 
+    public void testMissingParserDependencyFailsDocument() {
+        var document = RandomDocumentPicks.randomIngestDocument(random(), Map.of("source_field", new byte[] { 1 }));
+        var missingDependency = new NoClassDefFoundError("optional/parser/Dependency");
+        var exception = expectThrows(OpenSearchParseException.class, () -> processor.execute(document, (input, metadata, limit) -> {
+            throw missingDependency;
+        }));
+        assertEquals(
+            "Error parsing document in field [source_field]: unavailable parser dependency [optional/parser/Dependency]",
+            exception.getMessage()
+        );
+        assertNull(exception.getCause());
+        assertFalse(document.hasField("target_field"));
+    }
+
+    public void testUnrelatedJvmErrorPropagates() {
+        var document = RandomDocumentPicks.randomIngestDocument(random(), Map.of("source_field", new byte[] { 1 }));
+        var error = new AssertionError("unexpected parser failure");
+        assertSame(
+            error,
+            expectThrows(AssertionError.class, () -> processor.execute(document, (input, metadata, limit) -> { throw error; }))
+        );
+    }
+
     public void testHtmlDocument() throws Exception {
         Map<String, Object> attachmentData = parseDocument("htmlWithEmptyDateMeta.html", processor);
 
