@@ -50,9 +50,7 @@ import org.opensearch.index.mapper.MapperService;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.util.Base64;
 import java.util.Collections;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -72,8 +70,6 @@ public class MappingMetadata extends AbstractDiffable<MappingMetadata> implement
     private final CompressedXContent source;
 
     private final boolean routingRequired;
-
-    private volatile Map<String, Object> parsedMapping;
 
     public MappingMetadata(DocumentMapper docMapper) {
         this.type = docMapper.type();
@@ -143,11 +139,6 @@ public class MappingMetadata extends AbstractDiffable<MappingMetadata> implement
      * Converts the serialized compressed form of the mappings into a parsed map.
      */
     public Map<String, Object> sourceAsMap() throws OpenSearchParseException {
-        return parseSource();
-    }
-
-    @SuppressWarnings("unchecked")
-    private Map<String, Object> parseSource() {
         Map<String, Object> mapping = XContentHelper.convertToMap(source.compressedReference(), true).v2();
         if (mapping.size() == 1 && mapping.containsKey(type())) {
             // the type name is the root value, reduce it
@@ -161,49 +152,6 @@ public class MappingMetadata extends AbstractDiffable<MappingMetadata> implement
      */
     public Map<String, Object> getSourceAsMap() throws OpenSearchParseException {
         return sourceAsMap();
-    }
-
-    /**
-     * Returns a deeply immutable view of the parsed mapping. The mapping is parsed on first access and shared
-     * across threads for the lifetime of this metadata instance. Embedded binary values are represented as
-     * Base64 strings, as in JSON.
-     *
-     * @return the parsed mapping
-     */
-    public Map<String, Object> sourceAsImmutableMap() {
-        Map<String, Object> mapping = parsedMapping;
-        if (mapping == null) {
-            synchronized (this) {
-                mapping = parsedMapping;
-                if (mapping == null) {
-                    mapping = immutableMap(parseSource());
-                    parsedMapping = mapping;
-                }
-            }
-        }
-        return mapping;
-    }
-
-    private static Map<String, Object> immutableMap(Map<String, Object> map) {
-        map.replaceAll((key, value) -> immutableValue(value));
-        return Collections.unmodifiableMap(map);
-    }
-
-    // The parser creates these collections for this call, so they can be wrapped in place.
-    @SuppressWarnings("unchecked")
-    private static Object immutableValue(Object value) {
-        if (value instanceof Map<?, ?> map) {
-            return immutableMap((Map<String, Object>) map);
-        }
-        if (value instanceof List<?> list) {
-            List<Object> values = (List<Object>) list;
-            values.replaceAll(MappingMetadata::immutableValue);
-            return Collections.unmodifiableList(values);
-        }
-        if (value instanceof byte[] bytes) {
-            return Base64.getEncoder().encodeToString(bytes);
-        }
-        return value;
     }
 
     public boolean routingRequired() {

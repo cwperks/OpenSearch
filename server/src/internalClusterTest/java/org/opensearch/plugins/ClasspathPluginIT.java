@@ -9,12 +9,25 @@
 package org.opensearch.plugins;
 
 import org.opensearch.Version;
+import org.opensearch.cluster.metadata.IndexNameExpressionResolver;
+import org.opensearch.cluster.service.ClusterService;
+import org.opensearch.core.common.io.stream.NamedWriteableRegistry;
+import org.opensearch.core.xcontent.NamedXContentRegistry;
+import org.opensearch.env.Environment;
+import org.opensearch.env.NodeEnvironment;
+import org.opensearch.repositories.RepositoriesService;
+import org.opensearch.script.ScriptService;
 import org.opensearch.test.OpenSearchIntegTestCase;
+import org.opensearch.threadpool.ThreadPool;
+import org.opensearch.transport.client.Client;
+import org.opensearch.watcher.ResourceWatcherService;
 
 import java.io.IOException;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
 
 import static org.hamcrest.Matchers.equalTo;
 
@@ -24,7 +37,28 @@ public class ClasspathPluginIT extends OpenSearchIntegTestCase {
     public interface SampleExtension {}
 
     public static class SampleExtensiblePlugin extends Plugin implements ExtensiblePlugin {
+        private FieldMappingsLookup fieldMappingsLookup;
+
         public SampleExtensiblePlugin() {}
+
+        @Override
+        public Collection<Object> createComponents(
+            Client client,
+            ClusterService clusterService,
+            ThreadPool threadPool,
+            ResourceWatcherService resourceWatcherService,
+            ScriptService scriptService,
+            NamedXContentRegistry xContentRegistry,
+            Environment environment,
+            NodeEnvironment nodeEnvironment,
+            NamedWriteableRegistry namedWriteableRegistry,
+            IndexNameExpressionResolver indexNameExpressionResolver,
+            Supplier<RepositoriesService> repositoriesServiceSupplier,
+            PluginComponentRegistry registry
+        ) {
+            fieldMappingsLookup = registry.getComponent(FieldMappingsLookup.class).orElseThrow();
+            return List.of();
+        }
 
         @Override
         public void loadExtensions(ExtensiblePlugin.ExtensionLoader loader) {
@@ -71,5 +105,16 @@ public class ClasspathPluginIT extends OpenSearchIntegTestCase {
 
     public void testPluginExtensionWithClasspathPlugins() throws IOException {
         internalCluster().startNode();
+    }
+
+    public void testPluginCanLookUpFieldMappingsFromIndexMetadata() {
+        String node = internalCluster().startNode();
+        assertTrue(prepareCreate("mapping-lookup").setMapping("title", "type=keyword").get().isAcknowledged());
+        var metadata = internalCluster().getInstance(ClusterService.class, node).state().metadata().index("mapping-lookup");
+        var plugin = internalCluster().getInstance(PluginsService.class, node).filterPlugins(SampleExtensiblePlugin.class).getFirst();
+
+        var fields = plugin.fieldMappingsLookup.getFieldMappings(metadata);
+        assertEquals(Map.of("title", Map.of("type", "keyword")), fields);
+        assertSame(fields, plugin.fieldMappingsLookup.getFieldMappings(metadata));
     }
 }
