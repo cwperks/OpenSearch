@@ -113,8 +113,8 @@ public class ClasspathPluginIT extends OpenSearchIntegTestCase {
         var metadata = internalCluster().getInstance(ClusterService.class, node).state().metadata().index("mapping-lookup");
         var plugin = internalCluster().getInstance(PluginsService.class, node).filterPlugins(SampleExtensiblePlugin.class).getFirst();
 
-        var fields = plugin.fieldMappingsLookup.getFieldMappings(metadata);
-        assertEquals(Map.of("title", Map.of("type", "keyword")), fields);
-        assertSame(fields, plugin.fieldMappingsLookup.getFieldMappings(metadata));
+        var mappings = plugin.fieldMappingsLookup.forIndex(metadata);
+        assertEquals(Map.of("type", "keyword"), mappings.getFieldMapping("title").orElseThrow());
+        assertSame(mappings, plugin.fieldMappingsLookup.forIndex(metadata));
     }
 }

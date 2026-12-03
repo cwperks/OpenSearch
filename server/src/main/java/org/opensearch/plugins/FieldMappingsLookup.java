@@ -54,6 +54,8 @@ public final class FieldMappingsLookup {
         .shallowSizeOfInstance(ParsedFields.class) + RamUsageEstimator.shallowSizeOfInstance(MappingMetadata.class) + RamUsageEstimator
             .shallowSizeOfInstance(CompressedXContent.class);
 
+    private static final long INDEX_MAPPINGS_BYTES = RamUsageEstimator.shallowSizeOfInstance(IndexMappings.class);
+
     private final Cache<CacheKey, ParsedFields> cache;
 
     /** Creates the node's lookup with the configured cache budget. */
@@ -63,21 +65,21 @@ public final class FieldMappingsLookup {
     }
 
     /**
-     * Returns the mapping's {@code properties} section as a deeply immutable map, or an empty map if it is absent.
+     * Returns an immutable view of the mapping's {@code properties} section.
      * Embedded binary values use the same Base64 representation as JSON. The result contains raw index
      * metadata and has no request-specific field visibility filtering. Plugins resolving user-provided
      * field references must also apply the node's {@link FieldFilterProvider}.
      *
      * @param indexMetadata the concrete index metadata from the caller's cluster state snapshot
-     * @return the field mappings keyed by field name
+     * @return the field mappings for the supplied index
      */
-    public Map<String, Object> getFieldMappings(IndexMetadata indexMetadata) {
+    public IndexMappings forIndex(IndexMetadata indexMetadata) {
         MappingMetadata mapping = indexMetadata.mapping();
         if (mapping == null) {
-            return Map.of();
+            return IndexMappings.EMPTY;
         }
         try {
-            return cache.computeIfAbsent(new CacheKey(mapping), key -> parse(key.mapping())).fields();
+            return cache.computeIfAbsent(new CacheKey(mapping), key -> parse(key.mapping())).mappings();
         } catch (ExecutionException e) {
             throw new IllegalStateException("Failed to parse field mappings for " + indexMetadata.getIndex(), e.getCause());
         }
@@ -87,8 +89,10 @@ public final class FieldMappingsLookup {
         Object properties = mapping.sourceAsMap().get("properties");
         // The key can keep the compressed mapping alive after its cluster state is released.
         long[] bytes = { ENTRY_BYTES + RamUsageEstimator.sizeOf(mapping.type()) + RamUsageEstimator.sizeOf(mapping.source().compressed()) };
-        Map<String, Object> fields = properties instanceof Map<?, ?> map ? freezeMap(map, bytes) : Map.of();
-        return new ParsedFields(fields, bytes[0]);
+        if (properties instanceof Map<?, ?> map) {
+            return new ParsedFields(new IndexMappings(freezeMap(map, bytes)), bytes[0] + INDEX_MAPPINGS_BYTES);
+        }
+        return new ParsedFields(IndexMappings.EMPTY, bytes[0]);
     }
 
     @SuppressWarnings("unchecked")
@@ -123,7 +127,7 @@ public final class FieldMappingsLookup {
         return RamUsageEstimator.alignObjectSize(RamUsageEstimator.NUM_BYTES_ARRAY_HEADER + slots * RamUsageEstimator.NUM_BYTES_OBJECT_REF);
     }
 
-    private record ParsedFields(Map<String, Object> fields, long bytes) {
+    private record ParsedFields(IndexMappings mappings, long bytes) {
     }
 
     private record CacheKey(MappingMetadata mapping) {

@@ -31,8 +31,9 @@ public class FieldMappingsLookupTests extends OpenSearchTestCase {
             builder.endObject().endObject().endObject().endObject();
 
             var metadata = metadata(new MappingMetadata(new CompressedXContent(BytesReference.bytes(builder))), 1);
-            var fields = lookup.getFieldMappings(metadata);
-            assertSame(fields, lookup.getFieldMappings(IndexMetadata.builder(metadata).build()));
+            var mappings = lookup.forIndex(metadata);
+            assertSame(mappings, lookup.forIndex(IndexMetadata.builder(metadata).build()));
+            var fields = mappings.properties();
             assertEquals(1, fields.size());
             assertThrows(UnsupportedOperationException.class, fields::clear);
             var title = (Map<?, ?>) fields.get("title");
@@ -52,38 +53,64 @@ public class FieldMappingsLookupTests extends OpenSearchTestCase {
         var updated = metadata(mapping("text"), 2);
 
         var lookup = new FieldMappingsLookup(Settings.EMPTY);
-        var newFields = lookup.getFieldMappings(updated);
-        var oldFields = lookup.getFieldMappings(old);
-        assertEquals(Map.of("title", Map.of("type", "keyword")), oldFields);
-        assertEquals(Map.of("title", Map.of("type", "text")), newFields);
-        assertSame(newFields, lookup.getFieldMappings(updated));
-        assertSame(oldFields, lookup.getFieldMappings(old));
+        var newFields = lookup.forIndex(updated);
+        var oldFields = lookup.forIndex(old);
+        assertEquals(Map.of("title", Map.of("type", "keyword")), oldFields.properties());
+        assertEquals(Map.of("title", Map.of("type", "text")), newFields.properties());
+        assertSame(newFields, lookup.forIndex(updated));
+        assertSame(oldFields, lookup.forIndex(old));
 
         var freshLookup = new FieldMappingsLookup(Settings.EMPTY);
-        assertEquals(oldFields, freshLookup.getFieldMappings(old));
-        assertEquals(newFields, freshLookup.getFieldMappings(updated));
-        assertEquals(oldFields, freshLookup.getFieldMappings(old));
+        assertEquals(oldFields.properties(), freshLookup.forIndex(old).properties());
+        assertEquals(newFields.properties(), freshLookup.forIndex(updated).properties());
+        assertEquals(oldFields.properties(), freshLookup.forIndex(old).properties());
+    }
+
+    public void testLooksUpSingleFieldsByPath() {
+        var keyword = Map.of("type", "keyword");
+        var alias = Map.of("type", "alias", "path", "book.title.exact");
+        var mapping = new MappingMetadata(
+            "_doc",
+            Map.of(
+                "properties",
+                Map.of(
+                    "book",
+                    Map.of("properties", Map.of("title", Map.of("type", "text", "fields", Map.of("exact", keyword)))),
+                    "title_alias",
+                    alias,
+                    "dotted.name",
+                    keyword
+                )
+            )
+        );
+        var mappings = new FieldMappingsLookup(Settings.EMPTY).forIndex(metadata(mapping, 1));
+        assertEquals("text", mappings.getFieldMapping("book.title").orElseThrow().get("type"));
+        assertEquals(keyword, mappings.getFieldMapping("book.title.exact").orElseThrow());
+        assertEquals(keyword, mappings.getFieldMapping("dotted.name").orElseThrow());
+        assertEquals(alias, mappings.getFieldMapping("title_alias").orElseThrow());
+        assertTrue(mappings.getFieldMapping("book.missing").isEmpty());
+        assertTrue(mappings.getFieldMapping("book.title.exact.missing").isEmpty());
     }
 
     public void testEvictsFieldMappingsUnderHeapBudget() {
         var lookup = lookupWithBudget("4kb");
         var first = metadata(mapping("keyword"), 1);
-        var firstFields = lookup.getFieldMappings(first);
-        assertSame(firstFields, lookup.getFieldMappings(first));
+        var firstFields = lookup.forIndex(first);
+        assertSame(firstFields, lookup.forIndex(first));
         for (int i = 0; i < 20; i++) {
-            lookup.getFieldMappings(metadata(mapping("text"), i));
+            lookup.forIndex(metadata(mapping("text"), i));
         }
-        var reloaded = lookup.getFieldMappings(first);
-        assertEquals(firstFields, reloaded);
+        var reloaded = lookup.forIndex(first);
+        assertEquals(firstFields.properties(), reloaded.properties());
         assertNotSame(firstFields, reloaded);
     }
 
     public void testZeroBudgetDisablesCachingAndMissingFieldsAreEmpty() {
         var lookup = lookupWithBudget("0b");
         var metadata = metadata(mapping("keyword"), 1);
-        assertNotSame(lookup.getFieldMappings(metadata), lookup.getFieldMappings(metadata));
-        assertTrue(lookup.getFieldMappings(metadata(null, 1)).isEmpty());
-        assertTrue(lookup.getFieldMappings(metadata(new MappingMetadata("_doc", Map.of("dynamic", false)), 1)).isEmpty());
+        assertNotSame(lookup.forIndex(metadata), lookup.forIndex(metadata));
+        assertTrue(lookup.forIndex(metadata(null, 1)).properties().isEmpty());
+        assertTrue(lookup.forIndex(metadata(new MappingMetadata("_doc", Map.of("dynamic", false)), 1)).properties().isEmpty());
     }
 
     private static FieldMappingsLookup lookupWithBudget(String budget) {
