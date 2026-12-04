@@ -9,7 +9,6 @@
 package org.opensearch.extensions.rest;
 
 import org.opensearch.OpenSearchParseException;
-import org.opensearch.Version;
 import org.opensearch.common.io.stream.BytesStreamOutput;
 import org.opensearch.core.common.bytes.BytesArray;
 import org.opensearch.core.common.bytes.BytesReference;
@@ -107,24 +106,21 @@ public class ExtensionRestRequestTests extends OpenSearchTestCase {
         Map<String, String> contentMap = parser.mapStrings();
         assertEquals("value", contentMap.get("key"));
 
-        for (Version version : List.of(Version.V_3_10_0, Version.CURRENT)) {
-            try (BytesStreamOutput out = new BytesStreamOutput()) {
-                out.setVersion(version);
-                request.writeTo(out);
-                out.flush();
-                try (BytesStreamInput in = new BytesStreamInput(BytesReference.toBytes(out.bytes()))) {
-                    in.setVersion(version);
-                    try (NamedWriteableAwareStreamInput nameWritableAwareIn = new NamedWriteableAwareStreamInput(in, registry)) {
-                        request = new ExtensionRestRequest(nameWritableAwareIn);
-                        assertEquals(expectedMethod, request.method());
-                        assertEquals(expectedUri, request.uri());
-                        assertEquals(expectedPath, request.path());
-                        assertEquals(expectedParams, request.params());
-                        assertEquals(expectedHeaders, request.headers());
-                        assertEquals(expectedContent, request.content());
-                        assertEquals(expectedHttpVersion, request.protocolVersion());
-                        assertEquals(0, nameWritableAwareIn.available());
-                    }
+        try (BytesStreamOutput out = new BytesStreamOutput()) {
+            request.writeTo(out);
+            out.flush();
+            try (BytesStreamInput in = new BytesStreamInput(BytesReference.toBytes(out.bytes()))) {
+                try (NamedWriteableAwareStreamInput nameWritableAwareIn = new NamedWriteableAwareStreamInput(in, registry)) {
+                    request = new ExtensionRestRequest(nameWritableAwareIn);
+                    assertEquals(expectedMethod, request.method());
+                    assertEquals(expectedUri, request.uri());
+                    assertEquals(expectedPath, request.path());
+                    assertEquals(expectedParams, request.params());
+                    assertEquals(expectedHeaders, request.headers());
+                    assertEquals(expectedContentType, request.getXContentType());
+                    assertEquals(expectedContent, request.content());
+                    assertEquals(expectedHttpVersion, request.protocolVersion());
+                    assertEquals(0, nameWritableAwareIn.available());
                 }
             }
         }
