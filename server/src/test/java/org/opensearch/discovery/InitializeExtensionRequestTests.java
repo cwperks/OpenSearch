@@ -47,17 +47,13 @@ public class InitializeExtensionRequestTests extends OpenSearchTestCase {
         );
 
         var request = new InitializeExtensionRequest(expectedSourceNode, expectedExtensionNode);
-        for (Version version : List.of(Version.V_3_10_0, Version.CURRENT)) {
-            try (BytesStreamOutput out = new BytesStreamOutput()) {
-                out.setVersion(version);
-                request.writeTo(out);
-                try (BytesStreamInput in = new BytesStreamInput(BytesReference.toBytes(out.bytes()))) {
-                    in.setVersion(version);
-                    var decoded = new InitializeExtensionRequest(in);
-                    assertEquals(expectedExtensionNode, decoded.getExtension());
-                    assertEquals(expectedSourceNode, decoded.getSourceNode());
-                    assertEquals(0, in.available());
-                }
+        try (BytesStreamOutput out = new BytesStreamOutput()) {
+            request.writeTo(out);
+            try (BytesStreamInput in = new BytesStreamInput(BytesReference.toBytes(out.bytes()))) {
+                var decoded = new InitializeExtensionRequest(in);
+                assertEquals(expectedExtensionNode, decoded.getExtension());
+                assertEquals(expectedSourceNode, decoded.getSourceNode());
+                assertEquals(0, in.available());
             }
         }
     }

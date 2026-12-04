@@ -8,7 +8,6 @@
 
 package org.opensearch.discovery;
 
-import org.opensearch.Version;
 import org.opensearch.cluster.node.DiscoveryNode;
 import org.opensearch.core.common.io.stream.StreamInput;
 import org.opensearch.core.common.io.stream.StreamOutput;
@@ -36,9 +35,6 @@ public class InitializeExtensionRequest extends TransportRequest {
         super(in);
         sourceNode = new DiscoveryNode(in);
         extension = new DiscoveryExtensionNode(in);
-        if (in.getVersion().before(Version.V_3_11_0)) {
-            in.readString(); // Legacy service account header
-        }
     }
 
     @Override
@@ -46,9 +42,6 @@ public class InitializeExtensionRequest extends TransportRequest {
         super.writeTo(out);
         sourceNode.writeTo(out);
         extension.writeTo(out);
-        if (out.getVersion().before(Version.V_3_11_0)) {
-            out.writeString(""); // Legacy peers expect this field.
-        }
     }
 
     public DiscoveryNode getSourceNode() {
