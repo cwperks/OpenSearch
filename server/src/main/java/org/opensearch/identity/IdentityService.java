@@ -11,7 +11,6 @@ import org.opensearch.OpenSearchException;
 import org.opensearch.common.annotation.InternalApi;
 import org.opensearch.common.settings.Settings;
 import org.opensearch.identity.noop.NoopIdentityPlugin;
-import org.opensearch.identity.tokens.TokenManager;
 import org.opensearch.plugins.IdentityAwarePlugin;
 import org.opensearch.plugins.IdentityPlugin;
 import org.opensearch.plugins.Plugin;
@@ -56,11 +55,9 @@ public class IdentityService {
         return identityPlugin.getCurrentSubject();
     }
 
-    /**
-     * Gets the token manager
-     */
-    public TokenManager getTokenManager() {
-        return identityPlugin.getTokenManager();
+    /** Returns whether the node is using the built-in no-op identity provider. */
+    public boolean usesNoopIdentity() {
+        return identityPlugin.getClass() == NoopIdentityPlugin.class;
     }
 
     public void initializeIdentityAwarePlugins(final List<IdentityAwarePlugin> identityAwarePlugins) {

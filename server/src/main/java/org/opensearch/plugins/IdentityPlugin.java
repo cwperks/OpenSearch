@@ -11,7 +11,6 @@ package org.opensearch.plugins;
 import org.opensearch.common.annotation.ExperimentalApi;
 import org.opensearch.identity.PluginSubject;
 import org.opensearch.identity.Subject;
-import org.opensearch.identity.tokens.TokenManager;
 
 /**
  * Plugin that provides identity and access control for OpenSearch
@@ -27,12 +26,6 @@ public interface IdentityPlugin {
      * @return Should never return null
      * */
     Subject getCurrentSubject();
-
-    /**
-     * Get the Identity Plugin's token manager implementation
-     * @return Should never return null.
-     */
-    TokenManager getTokenManager();
 
     /**
      * Gets a subject corresponding to the passed plugin that can be utilized to perform transport actions

@@ -8,6 +8,7 @@
 
 package org.opensearch.extensions.rest;
 
+import org.opensearch.OpenSearchStatusException;
 import org.opensearch.Version;
 import org.opensearch.action.ActionModule;
 import org.opensearch.action.ActionModule.DynamicActionRegistry;
@@ -29,8 +30,10 @@ import org.opensearch.extensions.ExtensionsManager;
 import org.opensearch.extensions.action.ExtensionAction;
 import org.opensearch.extensions.action.ExtensionTransportAction;
 import org.opensearch.identity.IdentityService;
+import org.opensearch.plugins.IdentityPlugin;
 import org.opensearch.rest.NamedRoute;
 import org.opensearch.rest.RestHandler.Route;
+import org.opensearch.rest.RestRequest;
 import org.opensearch.rest.RestRequest.Method;
 import org.opensearch.telemetry.tracing.noop.NoopTracer;
 import org.opensearch.test.OpenSearchTestCase;
@@ -135,6 +138,20 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
         super.tearDown();
         transportService.close();
         ThreadPool.terminate(threadPool, 30, TimeUnit.SECONDS);
+    }
+
+    public void testForwardingRejectsCustomIdentityProvider() {
+        var customIdentity = new IdentityService(Settings.EMPTY, threadPool, List.of(mock(IdentityPlugin.class)));
+        var handler = new RestSendToExtensionAction(
+            new RegisterRestActionsRequest("uniqueid1", List.of("GET /foo foo"), List.of()),
+            discoveryExtensionNode,
+            transportService,
+            dynamicActionRegistry,
+            customIdentity
+        );
+
+        var exception = expectThrows(OpenSearchStatusException.class, () -> handler.prepareRequest(mock(RestRequest.class), null));
+        assertEquals("Extensions do not support custom identity providers", exception.getMessage());
     }
 
     public void testRestSendToExtensionAction() throws Exception {

@@ -11,6 +11,7 @@ package org.opensearch.extensions;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.logging.log4j.message.ParameterizedMessage;
+import org.opensearch.OpenSearchStatusException;
 import org.opensearch.Version;
 import org.opensearch.action.ActionModule;
 import org.opensearch.action.ActionModule.DynamicActionRegistry;
@@ -24,6 +25,7 @@ import org.opensearch.common.util.concurrent.AbstractRunnable;
 import org.opensearch.core.common.Strings;
 import org.opensearch.core.common.io.stream.StreamInput;
 import org.opensearch.core.common.transport.TransportAddress;
+import org.opensearch.core.rest.RestStatus;
 import org.opensearch.core.transport.TransportResponse;
 import org.opensearch.discovery.InitializeExtensionRequest;
 import org.opensearch.discovery.InitializeExtensionResponse;
@@ -40,7 +42,6 @@ import org.opensearch.extensions.rest.RestActionsRequestHandler;
 import org.opensearch.extensions.settings.CustomSettingsRequestHandler;
 import org.opensearch.extensions.settings.RegisterCustomSettingsRequest;
 import org.opensearch.identity.IdentityService;
-import org.opensearch.identity.tokens.AuthToken;
 import org.opensearch.threadpool.ThreadPool;
 import org.opensearch.transport.ConnectTransportException;
 import org.opensearch.transport.TransportException;
@@ -318,6 +319,7 @@ public class ExtensionsManager {
     }
 
     public void initializeExtension(Extension extension) throws IOException {
+        ensureNoopIdentity(identityService);
         DiscoveryExtensionNode node = loadExtension(extension);
         initializeExtensionNode(node);
     }
@@ -351,6 +353,7 @@ public class ExtensionsManager {
     }
 
     public void initializeExtensionNode(DiscoveryExtensionNode extensionNode) {
+        String legacyIdentity = legacyRequestIdentity(identityService);
 
         final CompletableFuture<InitializeExtensionResponse> inProgressFuture = new CompletableFuture<>();
         final TransportResponseHandler<InitializeExtensionResponse> initializeExtensionResponseHandler = new TransportResponseHandler<
@@ -410,7 +413,7 @@ public class ExtensionsManager {
                 transportService.sendRequest(
                     extensionNode,
                     REQUEST_EXTENSION_ACTION_NAME,
-                    new InitializeExtensionRequest(transportService.getLocalNode(), extensionNode, issueServiceAccount(extensionNode)),
+                    new InitializeExtensionRequest(transportService.getLocalNode(), extensionNode, legacyIdentity),
                     initializeExtensionResponseHandler
                 );
             }
@@ -454,12 +457,19 @@ public class ExtensionsManager {
     }
 
     /**
-     * A helper method called during initialization that issues a service accounts to extensions
-     * @param extension The extension to be issued a service account
+     * Returns the legacy wire placeholder for a node using the no-op identity provider.
+     * @param identityService the local node's identity service
+     * @return the placeholder accepted by the Extensions SDK
      */
-    private String issueServiceAccount(DiscoveryExtensionNode extension) {
-        AuthToken serviceAccountToken = identityService.getTokenManager().issueServiceAccountToken(extension.getId());
-        return serviceAccountToken.asAuthHeaderValue();
+    public static String legacyRequestIdentity(IdentityService identityService) {
+        ensureNoopIdentity(identityService);
+        return "noopToken";
+    }
+
+    private static void ensureNoopIdentity(IdentityService identityService) {
+        if (identityService.usesNoopIdentity() == false) {
+            throw new OpenSearchStatusException("Extensions do not support custom identity providers", RestStatus.NOT_IMPLEMENTED);
+        }
     }
 
     static String getRequestExtensionActionName() {

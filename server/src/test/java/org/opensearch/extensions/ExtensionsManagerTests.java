@@ -11,6 +11,7 @@ package org.opensearch.extensions;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.opensearch.OpenSearchException;
+import org.opensearch.OpenSearchStatusException;
 import org.opensearch.Version;
 import org.opensearch.action.ActionModule;
 import org.opensearch.action.ActionModule.DynamicActionRegistry;
@@ -44,6 +45,7 @@ import org.opensearch.extensions.rest.RegisterRestActionsRequest;
 import org.opensearch.extensions.settings.RegisterCustomSettingsRequest;
 import org.opensearch.identity.IdentityService;
 import org.opensearch.plugins.ExtensionAwarePlugin;
+import org.opensearch.plugins.IdentityPlugin;
 import org.opensearch.rest.RestController;
 import org.opensearch.telemetry.tracing.noop.NoopTracer;
 import org.opensearch.test.MockLogAppender;
@@ -182,6 +184,14 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
         client.close();
         ffLock.close();
         ThreadPool.terminate(threadPool, 30, TimeUnit.SECONDS);
+    }
+
+    public void testInitializationRejectsCustomIdentityProvider() throws Exception {
+        var customIdentity = new IdentityService(Settings.EMPTY, threadPool, List.of(mock(IdentityPlugin.class)));
+        var manager = new ExtensionsManager(Set.of(), customIdentity);
+
+        var exception = expectThrows(OpenSearchStatusException.class, () -> manager.initializeExtensionNode(extensionNode));
+        assertEquals("Extensions do not support custom identity providers", exception.getMessage());
     }
 
     public void testLoadExtensions() throws Exception {

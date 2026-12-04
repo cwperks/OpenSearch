@@ -12,15 +12,11 @@ import org.opensearch.OpenSearchException;
 import org.opensearch.common.settings.Settings;
 import org.opensearch.identity.IdentityService;
 import org.opensearch.identity.noop.NoopIdentityPlugin;
-import org.opensearch.identity.noop.NoopTokenManager;
 import org.opensearch.plugins.IdentityPlugin;
 import org.opensearch.test.OpenSearchTestCase;
 import org.opensearch.threadpool.TestThreadPool;
 
 import java.util.List;
-
-import static org.hamcrest.Matchers.instanceOf;
-import static org.hamcrest.Matchers.is;
 
 public class IdentityPluginTests extends OpenSearchTestCase {
 
@@ -30,7 +26,7 @@ public class IdentityPluginTests extends OpenSearchTestCase {
         List<IdentityPlugin> pluginList1 = List.of(identityPlugin1);
         IdentityService identityService1 = new IdentityService(Settings.EMPTY, threadPool, pluginList1);
         assertTrue(identityService1.getCurrentSubject().getPrincipal().getName().equalsIgnoreCase("Unauthenticated"));
-        assertThat(identityService1.getTokenManager(), is(instanceOf(NoopTokenManager.class)));
+        assertTrue(identityService1.usesNoopIdentity());
         terminate(threadPool);
     }
 
