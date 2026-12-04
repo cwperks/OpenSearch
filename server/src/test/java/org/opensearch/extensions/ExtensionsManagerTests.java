@@ -42,7 +42,6 @@ import org.opensearch.extensions.ExtensionsSettings.Extension;
 import org.opensearch.extensions.proto.ExtensionRequestProto;
 import org.opensearch.extensions.rest.RegisterRestActionsRequest;
 import org.opensearch.extensions.settings.RegisterCustomSettingsRequest;
-import org.opensearch.identity.IdentityService;
 import org.opensearch.plugins.ExtensionAwarePlugin;
 import org.opensearch.rest.RestController;
 import org.opensearch.telemetry.tracing.noop.NoopTracer;
@@ -97,7 +96,6 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
     private Setting customSetting = Setting.simpleString("custom_extension_setting", "none", Property.ExtensionScope);
     private NodeClient client;
     private MockNioTransport transport;
-    private IdentityService identityService;
 
     private final ThreadPool threadPool = new TestThreadPool(ExtensionsManagerTests.class.getSimpleName());
     private final Settings settings = Settings.builder()
@@ -171,7 +169,6 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
             Collections.emptyList()
         );
         client = new NoOpNodeClient(this.getTestName());
-        identityService = new IdentityService(Settings.EMPTY, threadPool, List.of());
     }
 
     @Override
@@ -188,7 +185,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
 
         Set<Setting<?>> additionalSettings = extAwarePlugin.getExtensionSettings().stream().collect(Collectors.toSet());
         ExtensionScopedSettings extensionScopedSettings = new ExtensionScopedSettings(additionalSettings);
-        ExtensionsManager extensionsManager = new ExtensionsManager(additionalSettings, identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(additionalSettings);
         ExtensionDependency dependentExtension = new ExtensionDependency("uniqueid0", Version.fromString("2.0.0"));
 
         Extension firstExtension = new Extension(
@@ -284,7 +281,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
             null,
             null
         );
-        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of(), identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of());
         extensionsManager.loadExtension(firstExtension);
         IOException exception = expectThrows(IOException.class, () -> extensionsManager.loadExtension(secondExtension));
         assertEquals(
@@ -323,7 +320,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
     public void testMissingRequiredFieldsWhileLoadingExtension() throws Exception {
 
         Extension firstExtension = new Extension("firstExtension", "uniqueid1", "127.0.0.0", "9300", "0.0.7", "3.0.0", "", null, null);
-        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of(), identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of());
 
         IOException exception = expectThrows(IOException.class, () -> extensionsManager.loadExtension(firstExtension));
         assertEquals("Required field [minimum opensearch version] is missing in the request", exception.getMessage());
@@ -380,7 +377,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
     }
 
     public void testInitialize() throws Exception {
-        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of(), identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of());
 
         initialize(extensionsManager);
 
@@ -420,7 +417,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
     }
 
     public void testInitializeExtension() throws Exception {
-        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of(), identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of());
 
         TransportService mockTransportService = spy(
             new TransportService(
@@ -446,8 +443,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
             mockTransportService,
             clusterService,
             settings,
-            client,
-            identityService
+            client
         );
 
         Extension firstExtension = new Extension(
@@ -492,7 +488,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
 
     public void testHandleRegisterRestActionsRequest() throws Exception {
 
-        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of(), identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of());
         initialize(extensionsManager);
 
         String uniqueIdStr = "uniqueid1";
@@ -512,7 +508,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
 
     public void testHandleRegisterRestActionsRequestRequiresDiscoveryNode() throws Exception {
 
-        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of(), identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of());
         initialize(extensionsManager);
 
         RegisterRestActionsRequest registerActionsRequest = new RegisterRestActionsRequest("uniqueId1", List.of(), List.of());
@@ -526,7 +522,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
 
     public void testHandleRegisterRestActionsRequestMultiple() throws Exception {
 
-        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of(), identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of());
         initialize(extensionsManager);
 
         List<String> actionsList = List.of("GET /foo foo", "PUT /bar bar", "POST /baz baz");
@@ -563,7 +559,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
     }
 
     public void testHandleRegisterSettingsRequest() throws Exception {
-        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of(), identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of());
         initialize(extensionsManager);
 
         String uniqueIdStr = "uniqueid1";
@@ -579,7 +575,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
     }
 
     public void testHandleRegisterRestActionsRequestWithInvalidMethod() throws Exception {
-        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of(), identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of());
         initialize(extensionsManager);
 
         String uniqueIdStr = "uniqueid1";
@@ -597,7 +593,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
     }
 
     public void testHandleRegisterRestActionsRequestWithInvalidDeprecatedMethod() throws Exception {
-        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of(), identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of());
         initialize(extensionsManager);
 
         String uniqueIdStr = "uniqueid1";
@@ -615,7 +611,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
     }
 
     public void testHandleRegisterRestActionsRequestWithInvalidUri() throws Exception {
-        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of(), identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of());
         initialize(extensionsManager);
         String uniqueIdStr = "uniqueid1";
         extensionsManager.loadExtension(
@@ -632,7 +628,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
     }
 
     public void testHandleRegisterRestActionsRequestWithInvalidDeprecatedUri() throws Exception {
-        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of(), identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of());
         initialize(extensionsManager);
         String uniqueIdStr = "uniqueid1";
         extensionsManager.loadExtension(
@@ -649,7 +645,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
     }
 
     public void testHandleExtensionRequest() throws Exception {
-        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of(), identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of());
         initialize(extensionsManager);
 
         ExtensionRequest clusterStateRequest = new ExtensionRequest(ExtensionRequestProto.RequestType.REQUEST_EXTENSION_CLUSTER_STATE);
@@ -803,7 +799,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
     }
 
     public void testAddSettingsUpdateConsumerRequest() throws Exception {
-        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of(), identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of());
         initialize(extensionsManager);
 
         List<Setting<?>> componentSettings = List.of(
@@ -847,7 +843,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
     }
 
     public void testHandleAddSettingsUpdateConsumerRequest() throws Exception {
-        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of(), identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of());
         initialize(extensionsManager);
 
         List<Setting<?>> componentSettings = List.of(
@@ -867,7 +863,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
     }
 
     public void testUpdateSettingsRequest() throws Exception {
-        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of(), identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of());
         initialize(extensionsManager);
 
         Setting<?> componentSetting = Setting.boolSetting("falseSetting", false, Property.Dynamic);
@@ -896,7 +892,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
 
     public void testRegisterHandler() throws Exception {
 
-        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of(), identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of());
 
         TransportService mockTransportService = spy(
             new TransportService(
@@ -916,15 +912,14 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
             mockTransportService,
             clusterService,
             settings,
-            client,
-            identityService
+            client
         );
         verify(mockTransportService, times(9)).registerRequestHandler(anyString(), anyString(), anyBoolean(), anyBoolean(), any(), any());
 
     }
 
     public void testIncompatibleExtensionRegistration() throws IOException {
-        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of(), identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(Set.of());
         Extension firstExtension = new Extension(
             "firstExtension",
             "uniqueid1",
@@ -965,7 +960,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
             extensionScopedSettings
         );
 
-        ExtensionsManager extensionsManager = new ExtensionsManager(additionalSettings, identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(additionalSettings);
         extensionsManager.loadExtension(firstExtension);
 
         DiscoveryExtensionNode extension = new DiscoveryExtensionNode(
@@ -1003,7 +998,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
             extensionScopedSettings
         );
 
-        ExtensionsManager extensionsManager = new ExtensionsManager(additionalSettings, identityService);
+        ExtensionsManager extensionsManager = new ExtensionsManager(additionalSettings);
         extensionsManager.loadExtension(firstExtension);
 
         DiscoveryExtensionNode extension = new DiscoveryExtensionNode(
@@ -1034,8 +1029,7 @@ public class ExtensionsManagerTests extends OpenSearchTestCase {
             transportService,
             clusterService,
             settings,
-            client,
-            identityService
+            client
         );
     }
 }

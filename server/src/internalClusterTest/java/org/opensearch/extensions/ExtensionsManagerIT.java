@@ -11,6 +11,7 @@ package org.opensearch.extensions;
 import org.opensearch.common.settings.Settings;
 import org.opensearch.common.util.FeatureFlags;
 import org.opensearch.test.OpenSearchIntegTestCase;
+import org.opensearch.transport.TransportService;
 
 @OpenSearchIntegTestCase.ClusterScope(scope = OpenSearchIntegTestCase.Scope.TEST, numDataNodes = 0)
 public class ExtensionsManagerIT extends OpenSearchIntegTestCase {
@@ -20,13 +21,12 @@ public class ExtensionsManagerIT extends OpenSearchIntegTestCase {
         return Settings.builder().put(super.featureFlagSettings()).put(FeatureFlags.EXTENSIONS, "true").build();
     }
 
-    public void testExtensionsManagerCreation() {
+    public void testExtensionsHandlersAreNotRegistered() {
         String nodeName = internalCluster().startNode();
 
-        ensureGreen();
-
-        ExtensionsManager extManager = internalCluster().getInstance(ExtensionsManager.class, nodeName);
-
-        assertEquals(ExtensionsManager.class.getName(), extManager.getClass().getName());
+        assertTrue(FeatureFlags.isEnabled(FeatureFlags.EXTENSIONS));
+        var transportService = internalCluster().getInstance(TransportService.class, nodeName);
+        assertNull(transportService.getRequestHandler(ExtensionsManager.REQUEST_EXTENSION_REGISTER_REST_ACTIONS));
+        assertNull(transportService.getRequestHandler(ExtensionsManager.REQUEST_EXTENSION_REGISTER_TRANSPORT_ACTIONS));
     }
 }
