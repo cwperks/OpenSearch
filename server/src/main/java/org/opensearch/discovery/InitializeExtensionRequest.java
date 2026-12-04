@@ -8,6 +8,7 @@
 
 package org.opensearch.discovery;
 
+import org.opensearch.Version;
 import org.opensearch.cluster.node.DiscoveryNode;
 import org.opensearch.core.common.io.stream.StreamInput;
 import org.opensearch.core.common.io.stream.StreamOutput;
@@ -25,19 +26,19 @@ import java.util.Objects;
 public class InitializeExtensionRequest extends TransportRequest {
     private final DiscoveryNode sourceNode;
     private final DiscoveryExtensionNode extension;
-    private final String serviceAccountHeader;
 
-    public InitializeExtensionRequest(DiscoveryNode sourceNode, DiscoveryExtensionNode extension, String serviceAccountHeader) {
+    public InitializeExtensionRequest(DiscoveryNode sourceNode, DiscoveryExtensionNode extension) {
         this.sourceNode = sourceNode;
         this.extension = extension;
-        this.serviceAccountHeader = serviceAccountHeader;
     }
 
     public InitializeExtensionRequest(StreamInput in) throws IOException {
         super(in);
         sourceNode = new DiscoveryNode(in);
         extension = new DiscoveryExtensionNode(in);
-        serviceAccountHeader = in.readString();
+        if (in.getVersion().before(Version.V_3_11_0)) {
+            in.readString(); // Legacy service account header
+        }
     }
 
     @Override
@@ -45,7 +46,9 @@ public class InitializeExtensionRequest extends TransportRequest {
         super.writeTo(out);
         sourceNode.writeTo(out);
         extension.writeTo(out);
-        out.writeString(serviceAccountHeader);
+        if (out.getVersion().before(Version.V_3_11_0)) {
+            out.writeString(""); // Legacy peers expect this field.
+        }
     }
 
     public DiscoveryNode getSourceNode() {
@@ -54,10 +57,6 @@ public class InitializeExtensionRequest extends TransportRequest {
 
     public DiscoveryExtensionNode getExtension() {
         return extension;
-    }
-
-    public String getServiceAccountHeader() {
-        return serviceAccountHeader;
     }
 
     @Override
@@ -70,9 +69,7 @@ public class InitializeExtensionRequest extends TransportRequest {
         if (this == o) return true;
         if (o == null || getClass() != o.getClass()) return false;
         InitializeExtensionRequest that = (InitializeExtensionRequest) o;
-        return Objects.equals(sourceNode, that.sourceNode)
-            && Objects.equals(extension, that.extension)
-            && Objects.equals(serviceAccountHeader, that.getServiceAccountHeader());
+        return Objects.equals(sourceNode, that.sourceNode) && Objects.equals(extension, that.extension);
     }
 
     @Override

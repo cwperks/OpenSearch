@@ -9,6 +9,7 @@
 package org.opensearch.extensions.rest;
 
 import org.opensearch.OpenSearchParseException;
+import org.opensearch.Version;
 import org.opensearch.common.io.stream.BytesStreamOutput;
 import org.opensearch.core.common.bytes.BytesArray;
 import org.opensearch.core.common.bytes.BytesReference;
@@ -47,7 +48,6 @@ public class ExtensionRestRequestTests extends OpenSearchTestCase {
     Principal userPrincipal;
     HttpRequest.HttpVersion expectedHttpVersion;
     String extensionTokenProcessor;
-    String expectedRequestIssuerIdentity;
     NamedWriteableRegistry registry;
 
     public void setUp() throws Exception {
@@ -66,7 +66,6 @@ public class ExtensionRestRequestTests extends OpenSearchTestCase {
         userPrincipal = () -> "user1";
         expectedHttpVersion = HttpRequest.HttpVersion.HTTP_1_1;
         extensionTokenProcessor = "placeholder_extension_token_processor";
-        expectedRequestIssuerIdentity = "noopToken";
     }
 
     public void testExtensionRestRequest() throws Exception {
@@ -78,7 +77,6 @@ public class ExtensionRestRequestTests extends OpenSearchTestCase {
             expectedHeaders,
             expectedContentType,
             expectedContent,
-            expectedRequestIssuerIdentity,
             expectedHttpVersion
         );
 
@@ -109,22 +107,24 @@ public class ExtensionRestRequestTests extends OpenSearchTestCase {
         Map<String, String> contentMap = parser.mapStrings();
         assertEquals("value", contentMap.get("key"));
 
-        assertEquals(expectedRequestIssuerIdentity, request.getRequestIssuerIdentity());
-
-        try (BytesStreamOutput out = new BytesStreamOutput()) {
-            request.writeTo(out);
-            out.flush();
-            try (BytesStreamInput in = new BytesStreamInput(BytesReference.toBytes(out.bytes()))) {
-                try (NamedWriteableAwareStreamInput nameWritableAwareIn = new NamedWriteableAwareStreamInput(in, registry)) {
-                    request = new ExtensionRestRequest(nameWritableAwareIn);
-                    assertEquals(expectedMethod, request.method());
-                    assertEquals(expectedUri, request.uri());
-                    assertEquals(expectedPath, request.path());
-                    assertEquals(expectedParams, request.params());
-                    assertEquals(expectedHeaders, request.headers());
-                    assertEquals(expectedContent, request.content());
-                    assertEquals(expectedRequestIssuerIdentity, request.getRequestIssuerIdentity());
-                    assertEquals(expectedHttpVersion, request.protocolVersion());
+        for (Version version : List.of(Version.V_3_10_0, Version.CURRENT)) {
+            try (BytesStreamOutput out = new BytesStreamOutput()) {
+                out.setVersion(version);
+                request.writeTo(out);
+                out.flush();
+                try (BytesStreamInput in = new BytesStreamInput(BytesReference.toBytes(out.bytes()))) {
+                    in.setVersion(version);
+                    try (NamedWriteableAwareStreamInput nameWritableAwareIn = new NamedWriteableAwareStreamInput(in, registry)) {
+                        request = new ExtensionRestRequest(nameWritableAwareIn);
+                        assertEquals(expectedMethod, request.method());
+                        assertEquals(expectedUri, request.uri());
+                        assertEquals(expectedPath, request.path());
+                        assertEquals(expectedParams, request.params());
+                        assertEquals(expectedHeaders, request.headers());
+                        assertEquals(expectedContent, request.content());
+                        assertEquals(expectedHttpVersion, request.protocolVersion());
+                        assertEquals(0, nameWritableAwareIn.available());
+                    }
                 }
             }
         }
@@ -139,7 +139,6 @@ public class ExtensionRestRequestTests extends OpenSearchTestCase {
             expectedHeaders,
             null,
             new BytesArray(new byte[0]),
-            expectedRequestIssuerIdentity,
             expectedHttpVersion
         );
 
@@ -149,7 +148,6 @@ public class ExtensionRestRequestTests extends OpenSearchTestCase {
         assertEquals(expectedHeaders, request.headers());
         assertNull(request.getXContentType());
         assertEquals(0, request.content().length());
-        assertEquals(expectedRequestIssuerIdentity, request.getRequestIssuerIdentity());
         assertEquals(expectedHttpVersion, request.protocolVersion());
 
         final ExtensionRestRequest requestWithNoContent = request;
@@ -167,7 +165,6 @@ public class ExtensionRestRequestTests extends OpenSearchTestCase {
                     assertEquals(expectedParams, request.params());
                     assertNull(request.getXContentType());
                     assertEquals(0, request.content().length());
-                    assertEquals(expectedRequestIssuerIdentity, request.getRequestIssuerIdentity());
                     assertEquals(expectedHttpVersion, request.protocolVersion());
 
                     final ExtensionRestRequest requestWithNoContentType = request;
@@ -188,7 +185,6 @@ public class ExtensionRestRequestTests extends OpenSearchTestCase {
             expectedHeaders,
             null,
             expectedText,
-            expectedRequestIssuerIdentity,
             expectedHttpVersion
         );
 
@@ -198,7 +194,6 @@ public class ExtensionRestRequestTests extends OpenSearchTestCase {
         assertEquals(expectedParams, request.params());
         assertNull(request.getXContentType());
         assertEquals(expectedText, request.content());
-        assertEquals(expectedRequestIssuerIdentity, request.getRequestIssuerIdentity());
         assertEquals(expectedHttpVersion, request.protocolVersion());
 
         try (BytesStreamOutput out = new BytesStreamOutput()) {
@@ -213,7 +208,6 @@ public class ExtensionRestRequestTests extends OpenSearchTestCase {
                     assertEquals(expectedParams, request.params());
                     assertNull(request.getXContentType());
                     assertEquals(expectedText, request.content());
-                    assertEquals(expectedRequestIssuerIdentity, request.getRequestIssuerIdentity());
                     assertEquals(expectedHttpVersion, request.protocolVersion());
                 }
             }

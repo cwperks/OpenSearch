@@ -175,7 +175,7 @@ public class RestSendToExtensionAction extends BaseRestHandler {
 
     @Override
     public RestChannelConsumer prepareRequest(final RestRequest request, final NodeClient client) throws IOException {
-        String legacyIdentity = ExtensionsManager.legacyRequestIdentity(identityService);
+        ExtensionsManager.ensureNoopIdentity(identityService);
         HttpRequest httpRequest = request.getHttpRequest();
         String path = request.path();
         Method method = request.method();
@@ -249,7 +249,7 @@ public class RestSendToExtensionAction extends BaseRestHandler {
                 ExtensionsManager.REQUEST_REST_EXECUTE_ON_EXTENSION_ACTION,
                 // DO NOT INCLUDE HEADERS WITH SECURITY OR PRIVACY INFORMATION
                 // SEE https://github.com/opensearch-project/OpenSearch/issues/4429
-                new ExtensionRestRequest(method, uri, path, params, filteredHeaders, contentType, content, legacyIdentity, httpVersion),
+                new ExtensionRestRequest(method, uri, path, params, filteredHeaders, contentType, content, httpVersion),
                 restExecuteOnExtensionResponseHandler
             );
             inProgressFuture.orTimeout(ExtensionsManager.EXTENSION_REQUEST_WAIT_TIMEOUT, TimeUnit.SECONDS).join();

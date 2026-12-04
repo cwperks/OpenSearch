@@ -353,7 +353,7 @@ public class ExtensionsManager {
     }
 
     public void initializeExtensionNode(DiscoveryExtensionNode extensionNode) {
-        String legacyIdentity = legacyRequestIdentity(identityService);
+        ensureNoopIdentity(identityService);
 
         final CompletableFuture<InitializeExtensionResponse> inProgressFuture = new CompletableFuture<>();
         final TransportResponseHandler<InitializeExtensionResponse> initializeExtensionResponseHandler = new TransportResponseHandler<
@@ -413,7 +413,7 @@ public class ExtensionsManager {
                 transportService.sendRequest(
                     extensionNode,
                     REQUEST_EXTENSION_ACTION_NAME,
-                    new InitializeExtensionRequest(transportService.getLocalNode(), extensionNode, legacyIdentity),
+                    new InitializeExtensionRequest(transportService.getLocalNode(), extensionNode),
                     initializeExtensionResponseHandler
                 );
             }
@@ -456,17 +456,8 @@ public class ExtensionsManager {
         }
     }
 
-    /**
-     * Returns the legacy wire placeholder for a node using the no-op identity provider.
-     * @param identityService the local node's identity service
-     * @return the placeholder accepted by the Extensions SDK
-     */
-    public static String legacyRequestIdentity(IdentityService identityService) {
-        ensureNoopIdentity(identityService);
-        return "noopToken";
-    }
-
-    private static void ensureNoopIdentity(IdentityService identityService) {
+    /** Requires the built-in no-op identity provider for extension requests. */
+    public static void ensureNoopIdentity(IdentityService identityService) {
         if (identityService.usesNoopIdentity() == false) {
             throw new OpenSearchStatusException("Extensions do not support custom identity providers", RestStatus.NOT_IMPLEMENTED);
         }
