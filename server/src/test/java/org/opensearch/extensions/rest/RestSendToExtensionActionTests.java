@@ -8,7 +8,6 @@
 
 package org.opensearch.extensions.rest;
 
-import org.opensearch.OpenSearchStatusException;
 import org.opensearch.Version;
 import org.opensearch.action.ActionModule;
 import org.opensearch.action.ActionModule.DynamicActionRegistry;
@@ -26,14 +25,10 @@ import org.opensearch.core.common.io.stream.NamedWriteableRegistry;
 import org.opensearch.core.common.transport.TransportAddress;
 import org.opensearch.core.indices.breaker.NoneCircuitBreakerService;
 import org.opensearch.extensions.DiscoveryExtensionNode;
-import org.opensearch.extensions.ExtensionsManager;
 import org.opensearch.extensions.action.ExtensionAction;
 import org.opensearch.extensions.action.ExtensionTransportAction;
-import org.opensearch.identity.IdentityService;
-import org.opensearch.plugins.IdentityPlugin;
 import org.opensearch.rest.NamedRoute;
 import org.opensearch.rest.RestHandler.Route;
-import org.opensearch.rest.RestRequest;
 import org.opensearch.rest.RestRequest.Method;
 import org.opensearch.telemetry.tracing.noop.NoopTracer;
 import org.opensearch.test.OpenSearchTestCase;
@@ -69,7 +64,6 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
     private DiscoveryExtensionNode discoveryExtensionNode;
     private ActionModule actionModule;
     private DynamicActionRegistry dynamicActionRegistry;
-    private IdentityService identityService;
     private final ThreadPool threadPool = new TestThreadPool(RestSendToExtensionActionTests.class.getSimpleName());
 
     @Before
@@ -124,11 +118,8 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
             null,
             null,
             usageService,
-            null,
-            new IdentityService(Settings.EMPTY, mock(ThreadPool.class), new ArrayList<>()),
-            new ExtensionsManager(Set.of(), new IdentityService(Settings.EMPTY, mock(ThreadPool.class), List.of()))
+            null
         );
-        identityService = new IdentityService(Settings.EMPTY, mock(ThreadPool.class), new ArrayList<>());
         dynamicActionRegistry = actionModule.getDynamicActionRegistry();
     }
 
@@ -138,20 +129,6 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
         super.tearDown();
         transportService.close();
         ThreadPool.terminate(threadPool, 30, TimeUnit.SECONDS);
-    }
-
-    public void testForwardingRejectsCustomIdentityProvider() {
-        var customIdentity = new IdentityService(Settings.EMPTY, threadPool, List.of(mock(IdentityPlugin.class)));
-        var handler = new RestSendToExtensionAction(
-            new RegisterRestActionsRequest("uniqueid1", List.of("GET /foo foo"), List.of()),
-            discoveryExtensionNode,
-            transportService,
-            dynamicActionRegistry,
-            customIdentity
-        );
-
-        var exception = expectThrows(OpenSearchStatusException.class, () -> handler.prepareRequest(mock(RestRequest.class), null));
-        assertEquals("Extensions do not support custom identity providers", exception.getMessage());
     }
 
     public void testRestSendToExtensionAction() throws Exception {
@@ -164,8 +141,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
             registerRestActionRequest,
             discoveryExtensionNode,
             transportService,
-            dynamicActionRegistry,
-            identityService
+            dynamicActionRegistry
         );
 
         assertEquals("uniqueid1:send_to_extension_action", restSendToExtensionAction.getName());
@@ -197,8 +173,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
             registerRestActionRequest,
             discoveryExtensionNode,
             transportService,
-            dynamicActionRegistry,
-            identityService
+            dynamicActionRegistry
         );
 
         assertEquals("uniqueid1:send_to_extension_action", restSendToExtensionAction.getName());
@@ -243,8 +218,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
             registerRestActionRequest,
             discoveryExtensionNode,
             transportService,
-            dynamicActionRegistry,
-            identityService
+            dynamicActionRegistry
         );
 
         assertEquals("uniqueid1:send_to_extension_action", restSendToExtensionAction.getName());
@@ -296,13 +270,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
         );
         expectThrows(
             IllegalArgumentException.class,
-            () -> new RestSendToExtensionAction(
-                registerRestActionRequest,
-                discoveryExtensionNode,
-                transportService,
-                dynamicActionRegistry,
-                identityService
-            )
+            () -> new RestSendToExtensionAction(registerRestActionRequest, discoveryExtensionNode, transportService, dynamicActionRegistry)
         );
     }
 
@@ -314,13 +282,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
         );
         expectThrows(
             IllegalArgumentException.class,
-            () -> new RestSendToExtensionAction(
-                registerRestActionRequest,
-                discoveryExtensionNode,
-                transportService,
-                dynamicActionRegistry,
-                identityService
-            )
+            () -> new RestSendToExtensionAction(registerRestActionRequest, discoveryExtensionNode, transportService, dynamicActionRegistry)
         );
     }
 
@@ -332,13 +294,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
         );
         expectThrows(
             IllegalArgumentException.class,
-            () -> new RestSendToExtensionAction(
-                registerRestActionRequest,
-                discoveryExtensionNode,
-                transportService,
-                dynamicActionRegistry,
-                identityService
-            )
+            () -> new RestSendToExtensionAction(registerRestActionRequest, discoveryExtensionNode, transportService, dynamicActionRegistry)
         );
     }
 
@@ -350,13 +306,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
         );
         expectThrows(
             IllegalArgumentException.class,
-            () -> new RestSendToExtensionAction(
-                registerRestActionRequest,
-                discoveryExtensionNode,
-                transportService,
-                dynamicActionRegistry,
-                identityService
-            )
+            () -> new RestSendToExtensionAction(registerRestActionRequest, discoveryExtensionNode, transportService, dynamicActionRegistry)
         );
     }
 
@@ -368,13 +318,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
         );
         expectThrows(
             IllegalArgumentException.class,
-            () -> new RestSendToExtensionAction(
-                registerRestActionRequest,
-                discoveryExtensionNode,
-                transportService,
-                dynamicActionRegistry,
-                identityService
-            )
+            () -> new RestSendToExtensionAction(registerRestActionRequest, discoveryExtensionNode, transportService, dynamicActionRegistry)
         );
     }
 
@@ -386,13 +330,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
         );
 
         try {
-            new RestSendToExtensionAction(
-                registerRestActionRequest,
-                discoveryExtensionNode,
-                transportService,
-                dynamicActionRegistry,
-                identityService
-            );
+            new RestSendToExtensionAction(registerRestActionRequest, discoveryExtensionNode, transportService, dynamicActionRegistry);
         } catch (IllegalArgumentException e) {
             fail("IllegalArgumentException should not be thrown for different paths");
         }
@@ -414,13 +352,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
 
         expectThrows(
             IllegalArgumentException.class,
-            () -> new RestSendToExtensionAction(
-                registerRestActionRequest,
-                discoveryExtensionNode,
-                transportService,
-                dynamicActionRegistry,
-                identityService
-            )
+            () -> new RestSendToExtensionAction(registerRestActionRequest, discoveryExtensionNode, transportService, dynamicActionRegistry)
         );
     }
 
@@ -434,13 +366,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
         );
         expectThrows(
             IllegalArgumentException.class,
-            () -> new RestSendToExtensionAction(
-                registerRestActionRequest,
-                discoveryExtensionNode,
-                transportService,
-                dynamicActionRegistry,
-                identityService
-            )
+            () -> new RestSendToExtensionAction(registerRestActionRequest, discoveryExtensionNode, transportService, dynamicActionRegistry)
         );
     }
 
@@ -454,8 +380,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
             registerRestActionRequest,
             discoveryExtensionNode,
             transportService,
-            dynamicActionRegistry,
-            identityService
+            dynamicActionRegistry
         );
 
         Map<String, List<String>> headers = new HashMap<>();
@@ -481,13 +406,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
         );
         expectThrows(
             IllegalArgumentException.class,
-            () -> new RestSendToExtensionAction(
-                registerRestActionRequest,
-                discoveryExtensionNode,
-                transportService,
-                dynamicActionRegistry,
-                identityService
-            )
+            () -> new RestSendToExtensionAction(registerRestActionRequest, discoveryExtensionNode, transportService, dynamicActionRegistry)
         );
     }
 
@@ -499,13 +418,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
         );
         expectThrows(
             IllegalArgumentException.class,
-            () -> new RestSendToExtensionAction(
-                registerRestActionRequest,
-                discoveryExtensionNode,
-                transportService,
-                dynamicActionRegistry,
-                identityService
-            )
+            () -> new RestSendToExtensionAction(registerRestActionRequest, discoveryExtensionNode, transportService, dynamicActionRegistry)
         );
     }
 
@@ -517,13 +430,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
         );
         expectThrows(
             IllegalArgumentException.class,
-            () -> new RestSendToExtensionAction(
-                registerRestActionRequest,
-                discoveryExtensionNode,
-                transportService,
-                dynamicActionRegistry,
-                identityService
-            )
+            () -> new RestSendToExtensionAction(registerRestActionRequest, discoveryExtensionNode, transportService, dynamicActionRegistry)
         );
     }
 
@@ -535,13 +442,7 @@ public class RestSendToExtensionActionTests extends OpenSearchTestCase {
         );
         expectThrows(
             IllegalArgumentException.class,
-            () -> new RestSendToExtensionAction(
-                registerRestActionRequest,
-                discoveryExtensionNode,
-                transportService,
-                dynamicActionRegistry,
-                identityService
-            )
+            () -> new RestSendToExtensionAction(registerRestActionRequest, discoveryExtensionNode, transportService, dynamicActionRegistry)
         );
     }
 }

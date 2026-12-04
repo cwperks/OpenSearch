@@ -19,7 +19,6 @@ import org.opensearch.core.xcontent.MediaType;
 import org.opensearch.extensions.DiscoveryExtensionNode;
 import org.opensearch.extensions.ExtensionsManager;
 import org.opensearch.http.HttpRequest;
-import org.opensearch.identity.IdentityService;
 import org.opensearch.rest.BaseRestHandler;
 import org.opensearch.rest.BytesRestResponse;
 import org.opensearch.rest.NamedRoute;
@@ -64,7 +63,6 @@ public class RestSendToExtensionAction extends BaseRestHandler {
     private final String pathPrefix;
     private final DiscoveryExtensionNode discoveryExtensionNode;
     private final TransportService transportService;
-    private final IdentityService identityService;
 
     private static final Set<String> allowList = Set.of("Content-Type");
     private static final Set<String> denyList = Set.of("Authorization", "Proxy-Authorization");
@@ -80,8 +78,7 @@ public class RestSendToExtensionAction extends BaseRestHandler {
         RegisterRestActionsRequest restActionsRequest,
         DiscoveryExtensionNode discoveryExtensionNode,
         TransportService transportService,
-        DynamicActionRegistry dynamicActionRegistry,
-        IdentityService identityService
+        DynamicActionRegistry dynamicActionRegistry
     ) {
         this.pathPrefix = "/_extensions/_" + restActionsRequest.getUniqueId();
         RestRequest.Method method;
@@ -146,7 +143,6 @@ public class RestSendToExtensionAction extends BaseRestHandler {
 
         this.discoveryExtensionNode = discoveryExtensionNode;
         this.transportService = transportService;
-        this.identityService = identityService;
     }
 
     @Override
@@ -175,7 +171,6 @@ public class RestSendToExtensionAction extends BaseRestHandler {
 
     @Override
     public RestChannelConsumer prepareRequest(final RestRequest request, final NodeClient client) throws IOException {
-        ExtensionsManager.ensureNoopIdentity(identityService);
         HttpRequest httpRequest = request.getHttpRequest();
         String path = request.path();
         Method method = request.method();

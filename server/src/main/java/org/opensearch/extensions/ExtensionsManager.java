@@ -11,7 +11,6 @@ package org.opensearch.extensions;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.logging.log4j.message.ParameterizedMessage;
-import org.opensearch.OpenSearchStatusException;
 import org.opensearch.Version;
 import org.opensearch.action.ActionModule;
 import org.opensearch.action.ActionModule.DynamicActionRegistry;
@@ -25,7 +24,6 @@ import org.opensearch.common.util.concurrent.AbstractRunnable;
 import org.opensearch.core.common.Strings;
 import org.opensearch.core.common.io.stream.StreamInput;
 import org.opensearch.core.common.transport.TransportAddress;
-import org.opensearch.core.rest.RestStatus;
 import org.opensearch.core.transport.TransportResponse;
 import org.opensearch.discovery.InitializeExtensionRequest;
 import org.opensearch.discovery.InitializeExtensionResponse;
@@ -41,7 +39,6 @@ import org.opensearch.extensions.rest.RegisterRestActionsRequest;
 import org.opensearch.extensions.rest.RestActionsRequestHandler;
 import org.opensearch.extensions.settings.CustomSettingsRequestHandler;
 import org.opensearch.extensions.settings.RegisterCustomSettingsRequest;
-import org.opensearch.identity.IdentityService;
 import org.opensearch.threadpool.ThreadPool;
 import org.opensearch.transport.ConnectTransportException;
 import org.opensearch.transport.TransportException;
@@ -103,7 +100,6 @@ public class ExtensionsManager {
     private Settings environmentSettings;
     private AddSettingsUpdateConsumerRequestHandler addSettingsUpdateConsumerRequestHandler;
     private NodeClient client;
-    private IdentityService identityService;
 
     /**
      * Instantiate a new ExtensionsManager object to handle requests and responses from extensions. This is called during Node bootstrap.
@@ -111,7 +107,7 @@ public class ExtensionsManager {
      * @param additionalSettings  Additional settings to read in from extension initialization request
      * @throws IOException  If the extensions discovery file is not properly retrieved.
      */
-    public ExtensionsManager(Set<Setting<?>> additionalSettings, IdentityService identityService) throws IOException {
+    public ExtensionsManager(Set<Setting<?>> additionalSettings) throws IOException {
         logger.info("ExtensionsManager initialized");
         this.initializedExtensions = new HashMap<String, DiscoveryExtensionNode>();
         this.extensionIdMap = new HashMap<String, DiscoveryExtensionNode>();
@@ -126,7 +122,6 @@ public class ExtensionsManager {
         }
         this.client = null;
         this.extensionTransportActionsHandler = null;
-        this.identityService = identityService;
     }
 
     /**
@@ -146,15 +141,9 @@ public class ExtensionsManager {
         TransportService transportService,
         ClusterService clusterService,
         Settings initialEnvironmentSettings,
-        NodeClient client,
-        IdentityService identityService
+        NodeClient client
     ) {
-        this.restActionsRequestHandler = new RestActionsRequestHandler(
-            actionModule.getRestController(),
-            extensionIdMap,
-            transportService,
-            identityService
-        );
+        this.restActionsRequestHandler = new RestActionsRequestHandler(actionModule.getRestController(), extensionIdMap, transportService);
         this.customSettingsRequestHandler = new CustomSettingsRequestHandler(settingsModule);
         this.transportService = transportService;
         this.clusterService = clusterService;
@@ -319,7 +308,6 @@ public class ExtensionsManager {
     }
 
     public void initializeExtension(Extension extension) throws IOException {
-        ensureNoopIdentity(identityService);
         DiscoveryExtensionNode node = loadExtension(extension);
         initializeExtensionNode(node);
     }
@@ -353,7 +341,6 @@ public class ExtensionsManager {
     }
 
     public void initializeExtensionNode(DiscoveryExtensionNode extensionNode) {
-        ensureNoopIdentity(identityService);
 
         final CompletableFuture<InitializeExtensionResponse> inProgressFuture = new CompletableFuture<>();
         final TransportResponseHandler<InitializeExtensionResponse> initializeExtensionResponseHandler = new TransportResponseHandler<
@@ -453,13 +440,6 @@ public class ExtensionsManager {
                 }
             default:
                 throw new IllegalArgumentException("Handler not present for the provided request");
-        }
-    }
-
-    /** Requires the built-in no-op identity provider for extension requests. */
-    public static void ensureNoopIdentity(IdentityService identityService) {
-        if (identityService.usesNoopIdentity() == false) {
-            throw new OpenSearchStatusException("Extensions do not support custom identity providers", RestStatus.NOT_IMPLEMENTED);
         }
     }
 

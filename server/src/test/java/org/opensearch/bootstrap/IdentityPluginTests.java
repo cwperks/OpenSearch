@@ -26,7 +26,6 @@ public class IdentityPluginTests extends OpenSearchTestCase {
         List<IdentityPlugin> pluginList1 = List.of(identityPlugin1);
         IdentityService identityService1 = new IdentityService(Settings.EMPTY, threadPool, pluginList1);
         assertTrue(identityService1.getCurrentSubject().getPrincipal().getName().equalsIgnoreCase("Unauthenticated"));
-        assertTrue(identityService1.usesNoopIdentity());
         terminate(threadPool);
     }
 

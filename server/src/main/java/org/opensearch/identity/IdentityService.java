@@ -55,11 +55,6 @@ public class IdentityService {
         return identityPlugin.getCurrentSubject();
     }
 
-    /** Returns whether the node is using the built-in no-op identity provider. */
-    public boolean usesNoopIdentity() {
-        return identityPlugin.getClass() == NoopIdentityPlugin.class;
-    }
-
     public void initializeIdentityAwarePlugins(final List<IdentityAwarePlugin> identityAwarePlugins) {
         if (identityAwarePlugins != null) {
             for (IdentityAwarePlugin plugin : identityAwarePlugins) {
