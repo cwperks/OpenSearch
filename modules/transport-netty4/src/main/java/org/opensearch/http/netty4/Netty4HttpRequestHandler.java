@@ -34,7 +34,7 @@ package org.opensearch.http.netty4;
 
 import org.opensearch.ExceptionsHelper;
 import org.opensearch.http.AbstractHttpServerTransport;
-import org.opensearch.http.HttpPipelinedRequest;
+import org.opensearch.http.HttpRequest;
 
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
@@ -42,7 +42,7 @@ import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.util.AttributeKey;
 
 @ChannelHandler.Sharable
-class Netty4HttpRequestHandler extends SimpleChannelInboundHandler<HttpPipelinedRequest> {
+class Netty4HttpRequestHandler extends SimpleChannelInboundHandler<HttpRequest> {
 
     private final AbstractHttpServerTransport serverTransport;
     private final AttributeKey<Netty4HttpChannel> channelKey;
@@ -53,7 +53,7 @@ class Netty4HttpRequestHandler extends SimpleChannelInboundHandler<HttpPipelined
     }
 
     @Override
-    protected void channelRead0(ChannelHandlerContext ctx, HttpPipelinedRequest httpRequest) {
+    protected void channelRead0(ChannelHandlerContext ctx, HttpRequest httpRequest) {
         final Netty4HttpChannel channel = ctx.channel().attr(channelKey).get();
         boolean success = false;
         try {

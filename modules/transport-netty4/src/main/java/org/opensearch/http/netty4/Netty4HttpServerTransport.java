@@ -580,7 +580,6 @@ public class Netty4HttpServerTransport extends AbstractHttpServerTransport {
                         .addLast("aggregator", aggregator)
                         .addLast("request_creator", requestCreator)
                         .addLast("response_creator", responseCreator)
-                        .addLast("pipelining", new Netty4HttpPipeliningHandler(logger, transport.pipeliningMaxEvents))
                         .addLast("handler", getRequestHandler());
                 }
             };
