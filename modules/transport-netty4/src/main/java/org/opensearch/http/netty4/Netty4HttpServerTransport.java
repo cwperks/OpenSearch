@@ -78,7 +78,6 @@ import io.netty.channel.FixedRecvByteBufAllocator;
 import io.netty.channel.RecvByteBufAllocator;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.channel.socket.nio.NioChannelOption;
-import io.netty.handler.codec.ByteToMessageDecoder;
 import io.netty.handler.codec.compression.Brotli;
 import io.netty.handler.codec.compression.CompressionOptions;
 import io.netty.handler.codec.compression.DeflateOptions;
@@ -91,8 +90,6 @@ import io.netty.handler.codec.http.HttpContentEncoder;
 import io.netty.handler.codec.http.HttpDecoderConfig;
 import io.netty.handler.codec.http.HttpMessage;
 import io.netty.handler.codec.http.HttpObjectAggregator;
-import io.netty.handler.codec.http.HttpRequestDecoder;
-import io.netty.handler.codec.http.HttpResponseEncoder;
 import io.netty.handler.codec.http.HttpServerCodec;
 import io.netty.handler.codec.http.HttpServerUpgradeHandler;
 import io.netty.handler.codec.http.HttpServerUpgradeHandler.UpgradeCodec;
@@ -441,12 +438,7 @@ public class Netty4HttpServerTransport extends AbstractHttpServerTransport {
                 }
             };
 
-            final HttpDecoderConfig config = new HttpDecoderConfig();
-            config.setMaxInitialLineLength(handlingSettings.getMaxInitialLineLength());
-            config.setMaxHeaderSize(handlingSettings.getMaxHeaderSize());
-            config.setMaxChunkSize(handlingSettings.getMaxChunkSize());
-
-            final HttpServerCodec sourceCodec = new HttpServerCodec(config, transport.pipelineMaxDepth);
+            final HttpServerCodec sourceCodec = createHttpServerCodec();
             final HttpServerUpgradeHandler upgradeHandler = new HttpServerUpgradeHandler(
                 sourceCodec,
                 upgradeCodecFactory,
@@ -490,17 +482,17 @@ public class Netty4HttpServerTransport extends AbstractHttpServerTransport {
             });
         }
 
+        private HttpServerCodec createHttpServerCodec() {
+            HttpDecoderConfig config = new HttpDecoderConfig().setMaxInitialLineLength(handlingSettings.getMaxInitialLineLength())
+                .setMaxHeaderSize(handlingSettings.getMaxHeaderSize())
+                .setMaxChunkSize(handlingSettings.getMaxChunkSize());
+            return new HttpServerCodec(config, transport.pipelineMaxDepth);
+        }
+
         protected void configureDefaultHttpPipeline(ChannelPipeline pipeline) {
-            final HttpRequestDecoder decoder = new HttpRequestDecoder(
-                handlingSettings.getMaxInitialLineLength(),
-                handlingSettings.getMaxHeaderSize(),
-                handlingSettings.getMaxChunkSize()
-            );
-            decoder.setCumulator(ByteToMessageDecoder.COMPOSITE_CUMULATOR);
-            pipeline.addLast("decoder", decoder);
+            pipeline.addLast("http_codec", createHttpServerCodec());
             pipeline.addLast("header_verifier", transport.createHeaderVerifier());
             pipeline.addLast("decoder_compress", transport.createDecompressor());
-            pipeline.addLast("encoder", new HttpResponseEncoder());
             final HttpObjectAggregator aggregator = new HttpObjectAggregator(handlingSettings.getMaxContentLength());
             aggregator.setMaxCumulationBufferComponents(transport.maxCompositeBufferComponents);
             pipeline.addLast("aggregator", aggregator);
