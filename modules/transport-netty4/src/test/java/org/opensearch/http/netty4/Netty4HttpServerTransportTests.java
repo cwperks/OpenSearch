@@ -51,6 +51,7 @@ import org.opensearch.http.HttpServerTransport;
 import org.opensearch.http.HttpTransportSettings;
 import org.opensearch.http.NullDispatcher;
 import org.opensearch.rest.BytesRestResponse;
+import org.opensearch.rest.RestChannel;
 import org.opensearch.telemetry.tracing.noop.NoopTracer;
 import org.opensearch.test.OpenSearchTestCase;
 import org.opensearch.threadpool.TestThreadPool;
@@ -64,6 +65,7 @@ import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -75,6 +77,7 @@ import io.netty.buffer.PoolArenaMetric;
 import io.netty.buffer.PooledByteBufAllocator;
 import io.netty.buffer.PooledByteBufAllocatorMetric;
 import io.netty.buffer.Unpooled;
+import io.netty.channel.Channel;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelHandlerAdapter;
 import io.netty.channel.ChannelInitializer;
@@ -92,6 +95,7 @@ import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpUtil;
 import io.netty.handler.codec.http.HttpVersion;
+import io.netty.handler.codec.http2.Http2StreamChannel;
 
 import static org.opensearch.core.rest.RestStatus.BAD_REQUEST;
 import static org.opensearch.core.rest.RestStatus.OK;
@@ -524,6 +528,61 @@ public class Netty4HttpServerTransportTests extends OpenSearchTestCase {
                 } finally {
                     response.release();
                 }
+            }
+        }
+    }
+
+    public void testHttp2StreamsCanRespondOutOfOrder() throws InterruptedException {
+        final Settings settings = createSettings();
+        final AtomicReference<RestChannel> firstStream = new AtomicReference<>();
+        final HttpServerTransport.Dispatcher dispatcher = dispatcherBuilderWithDefaults().withDispatchRequest(
+            (request, channel, threadContext) -> {
+                switch (request.uri()) {
+                    case "/first" -> firstStream.set(channel);
+                    case "/second" -> {
+                        final RestChannel pending = firstStream.getAndSet(null);
+                        assertNotNull("The first stream should already be waiting for a response", pending);
+                        final Channel first = pending.request().getHttpChannel().get("channel", Channel.class).orElseThrow();
+                        final Channel second = request.getHttpChannel().get("channel", Channel.class).orElseThrow();
+                        assertThat(first, instanceOf(Http2StreamChannel.class));
+                        assertThat(second, instanceOf(Http2StreamChannel.class));
+                        assertNotSame(first, second);
+                        assertSame(first.parent(), second.parent());
+
+                        channel.sendResponse(new BytesRestResponse(OK, "second"));
+                        pending.sendResponse(new BytesRestResponse(OK, "first"));
+                    }
+                    // The client sends an initial request to upgrade the connection to HTTP/2.
+                    default -> channel.sendResponse(new BytesRestResponse(OK, ""));
+                }
+            }
+        ).build();
+
+        try (
+            Netty4HttpServerTransport transport = new Netty4HttpServerTransport(
+                settings,
+                networkService,
+                bigArrays,
+                threadPool,
+                xContentRegistry(),
+                dispatcher,
+                clusterSettings,
+                new SharedGroupFactory(settings),
+                NoopTracer.INSTANCE
+            );
+            Netty4HttpClient client = Netty4HttpClient.http2()
+        ) {
+            transport.start();
+            final TransportAddress remoteAddress = randomFrom(transport.boundAddress().boundAddresses());
+            final List<FullHttpResponse> responses = client.get(remoteAddress.address(), "/first", "/second");
+            try {
+                assertEquals(2, responses.size());
+                assertEquals(HttpResponseStatus.OK, responses.get(0).status());
+                assertEquals(HttpResponseStatus.OK, responses.get(1).status());
+                assertEquals("second", responses.get(0).content().toString(StandardCharsets.UTF_8));
+                assertEquals("first", responses.get(1).content().toString(StandardCharsets.UTF_8));
+            } finally {
+                responses.forEach(FullHttpResponse::release);
             }
         }
     }
