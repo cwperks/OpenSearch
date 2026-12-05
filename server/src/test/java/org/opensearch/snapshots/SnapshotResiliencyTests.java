@@ -235,6 +235,7 @@ import org.opensearch.script.ScriptService;
 import org.opensearch.search.SearchService;
 import org.opensearch.search.builder.SearchSourceBuilder;
 import org.opensearch.search.fetch.FetchPhase;
+import org.opensearch.search.indexaware.IndexMappingSourceCache;
 import org.opensearch.search.pipeline.SearchPipelineService;
 import org.opensearch.search.query.QueryPhase;
 import org.opensearch.snapshots.mockstore.MockEventuallyConsistentRepository;
@@ -2378,7 +2379,8 @@ public class SnapshotResiliencyTests extends OpenSearchTestCase {
                     Collections.emptyList(),
                     Collections.emptyList(),
                     null,
-                    Collections.emptyList()
+                    Collections.emptyList(),
+                    new IndexMappingSourceCache(settings)
                 );
                 SearchPhaseController searchPhaseController = new SearchPhaseController(
                     writableRegistry(),

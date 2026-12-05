@@ -240,6 +240,7 @@ import org.opensearch.plugins.DiscoveryPlugin;
 import org.opensearch.plugins.EnginePlugin;
 import org.opensearch.plugins.ExtensionAwarePlugin;
 import org.opensearch.plugins.FieldFilterProvider;
+import org.opensearch.plugins.FieldMappingsLookup;
 import org.opensearch.plugins.IdentityAwarePlugin;
 import org.opensearch.plugins.IdentityPlugin;
 import org.opensearch.plugins.IndexStorePlugin;
@@ -282,6 +283,7 @@ import org.opensearch.search.backpressure.settings.SearchBackpressureSettings;
 import org.opensearch.search.deciders.ConcurrentSearchRequestDecider;
 import org.opensearch.search.fetch.FetchPhase;
 import org.opensearch.search.indexaware.IndexAwareSearchRequestProcessor;
+import org.opensearch.search.indexaware.IndexMappingSourceCache;
 import org.opensearch.search.pipeline.SearchPipelineService;
 import org.opensearch.search.query.QueryPhase;
 import org.opensearch.snapshots.InternalSnapshotsInfoService;
@@ -1212,8 +1214,11 @@ public class Node implements Closeable {
             );
             final MetadataDataStreamsService metadataDataStreamsService = new MetadataDataStreamsService(clusterService);
 
+            final IndexMappingSourceCache indexMappingSourceCache = new IndexMappingSourceCache(settings);
+            clusterService.addListener(event -> event.indicesDeleted().forEach(indexMappingSourceCache::remove));
             final DefaultPluginComponentRegistry pluginComponentRegistry = new DefaultPluginComponentRegistry();
             pluginComponentRegistry.register(new FieldFilterProvider(indicesService.getFieldFilter()));
+            pluginComponentRegistry.register(new FieldMappingsLookup(indexMappingSourceCache));
             pluginComponentRegistry.register(dataFormatRegistry);
             final List<Object> pluginComponents = new ArrayList<>();
             for (Plugin p : pluginsService.filterPlugins(Plugin.class)) {
@@ -1736,7 +1741,8 @@ public class Node implements Closeable {
                 searchModule.getConcurrentSearchRequestDeciderFactories(),
                 searchModule.getPluginProfileMetricsProviders(),
                 workloadGroupService,
-                searchModule.getIndexAwareSearchRequestProcessors()
+                searchModule.getIndexAwareSearchRequestProcessors(),
+                indexMappingSourceCache
             );
 
             final List<PersistentTasksExecutor<?>> tasksExecutors = pluginsService.filterPlugins(PersistentTaskPlugin.class)
@@ -2519,7 +2525,8 @@ public class Node implements Closeable {
         Collection<ConcurrentSearchRequestDecider.Factory> concurrentSearchDeciderFactories,
         List<SearchPlugin.ProfileMetricsProvider> pluginProfilers,
         WorkloadGroupService workloadGroupService,
-        List<IndexAwareSearchRequestProcessor> indexAwareSearchRequestProcessors
+        List<IndexAwareSearchRequestProcessor> indexAwareSearchRequestProcessors,
+        IndexMappingSourceCache indexMappingSourceCache
     ) {
         return new SearchService(
             clusterService,
@@ -2536,7 +2543,8 @@ public class Node implements Closeable {
             concurrentSearchDeciderFactories,
             pluginProfilers,
             workloadGroupService,
-            indexAwareSearchRequestProcessors
+            indexAwareSearchRequestProcessors,
+            indexMappingSourceCache
         );
     }
 
