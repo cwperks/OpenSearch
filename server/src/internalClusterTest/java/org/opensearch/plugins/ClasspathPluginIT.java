@@ -17,6 +17,7 @@ import org.opensearch.env.Environment;
 import org.opensearch.env.NodeEnvironment;
 import org.opensearch.repositories.RepositoriesService;
 import org.opensearch.script.ScriptService;
+import org.opensearch.search.SearchService;
 import org.opensearch.test.OpenSearchIntegTestCase;
 import org.opensearch.threadpool.ThreadPool;
 import org.opensearch.transport.client.Client;
@@ -115,6 +116,7 @@ public class ClasspathPluginIT extends OpenSearchIntegTestCase {
 
         var mappings = plugin.fieldMappingsLookup.forIndex(metadata);
         assertEquals(Map.of("type", "keyword"), mappings.getFieldMapping("title").orElseThrow());
-        assertSame(mappings, plugin.fieldMappingsLookup.forIndex(metadata));
+        var searchCache = internalCluster().getInstance(SearchService.class, node).getIndexMappingSourceCache();
+        assertSame(mappings.properties(), searchCache.getFieldMappings(metadata));
     }
 }

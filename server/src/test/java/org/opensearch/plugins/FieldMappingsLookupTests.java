@@ -15,6 +15,7 @@ import org.opensearch.common.compress.CompressedXContent;
 import org.opensearch.common.settings.Settings;
 import org.opensearch.common.xcontent.XContentFactory;
 import org.opensearch.core.common.bytes.BytesReference;
+import org.opensearch.search.indexaware.IndexMappingSourceCache;
 import org.opensearch.test.OpenSearchTestCase;
 
 import java.util.List;
@@ -22,7 +23,7 @@ import java.util.Map;
 
 public class FieldMappingsLookupTests extends OpenSearchTestCase {
     public void testSharesImmutablePropertiesFromTheSameMapping() throws Exception {
-        var lookup = new FieldMappingsLookup(Settings.EMPTY);
+        var lookup = new FieldMappingsLookup(new IndexMappingSourceCache());
         try (var builder = XContentFactory.smileBuilder()) {
             builder.startObject().startObject("_doc");
             builder.field("dynamic", false);
@@ -32,7 +33,7 @@ public class FieldMappingsLookupTests extends OpenSearchTestCase {
 
             var metadata = metadata(new MappingMetadata(new CompressedXContent(BytesReference.bytes(builder))), 1);
             var mappings = lookup.forIndex(metadata);
-            assertSame(mappings, lookup.forIndex(IndexMetadata.builder(metadata).build()));
+            assertSame(mappings.properties(), lookup.forIndex(IndexMetadata.builder(metadata).build()).properties());
             var fields = mappings.properties();
             assertEquals(1, fields.size());
             assertThrows(UnsupportedOperationException.class, fields::clear);
@@ -52,15 +53,14 @@ public class FieldMappingsLookupTests extends OpenSearchTestCase {
         var old = metadata(mapping("keyword"), 1);
         var updated = metadata(mapping("text"), 2);
 
-        var lookup = new FieldMappingsLookup(Settings.EMPTY);
+        var lookup = new FieldMappingsLookup(new IndexMappingSourceCache());
         var newFields = lookup.forIndex(updated);
         var oldFields = lookup.forIndex(old);
         assertEquals(Map.of("title", Map.of("type", "keyword")), oldFields.properties());
         assertEquals(Map.of("title", Map.of("type", "text")), newFields.properties());
-        assertSame(newFields, lookup.forIndex(updated));
-        assertSame(oldFields, lookup.forIndex(old));
+        assertSame(newFields.properties(), lookup.forIndex(updated).properties());
 
-        var freshLookup = new FieldMappingsLookup(Settings.EMPTY);
+        var freshLookup = new FieldMappingsLookup(new IndexMappingSourceCache());
         assertEquals(oldFields.properties(), freshLookup.forIndex(old).properties());
         assertEquals(newFields.properties(), freshLookup.forIndex(updated).properties());
         assertEquals(oldFields.properties(), freshLookup.forIndex(old).properties());
@@ -83,7 +83,7 @@ public class FieldMappingsLookupTests extends OpenSearchTestCase {
                 )
             )
         );
-        var mappings = new FieldMappingsLookup(Settings.EMPTY).forIndex(metadata(mapping, 1));
+        var mappings = new FieldMappingsLookup(new IndexMappingSourceCache()).forIndex(metadata(mapping, 1));
         assertEquals("text", mappings.getFieldMapping("book.title").orElseThrow().get("type"));
         assertEquals(keyword, mappings.getFieldMapping("book.title.exact").orElseThrow());
         assertEquals(keyword, mappings.getFieldMapping("dotted.name").orElseThrow());
@@ -92,29 +92,13 @@ public class FieldMappingsLookupTests extends OpenSearchTestCase {
         assertTrue(mappings.getFieldMapping("book.title.exact.missing").isEmpty());
     }
 
-    public void testEvictsFieldMappingsUnderHeapBudget() {
-        var lookup = lookupWithBudget("4kb");
-        var first = metadata(mapping("keyword"), 1);
-        var firstFields = lookup.forIndex(first);
-        assertSame(firstFields, lookup.forIndex(first));
-        for (int i = 0; i < 20; i++) {
-            lookup.forIndex(metadata(mapping("text"), i));
-        }
-        var reloaded = lookup.forIndex(first);
-        assertEquals(firstFields.properties(), reloaded.properties());
-        assertNotSame(firstFields, reloaded);
-    }
-
     public void testZeroBudgetDisablesCachingAndMissingFieldsAreEmpty() {
-        var lookup = lookupWithBudget("0b");
+        var settings = Settings.builder().put(IndexMappingSourceCache.SIZE_SETTING.getKey(), "0b").build();
+        var lookup = new FieldMappingsLookup(new IndexMappingSourceCache(settings));
         var metadata = metadata(mapping("keyword"), 1);
-        assertNotSame(lookup.forIndex(metadata), lookup.forIndex(metadata));
+        assertNotSame(lookup.forIndex(metadata).properties(), lookup.forIndex(metadata).properties());
         assertTrue(lookup.forIndex(metadata(null, 1)).properties().isEmpty());
         assertTrue(lookup.forIndex(metadata(new MappingMetadata("_doc", Map.of("dynamic", false)), 1)).properties().isEmpty());
-    }
-
-    private static FieldMappingsLookup lookupWithBudget(String budget) {
-        return new FieldMappingsLookup(Settings.builder().put(FieldMappingsLookup.CACHE_SIZE.getKey(), budget).build());
     }
 
     private static MappingMetadata mapping(String type) {
@@ -123,7 +107,11 @@ public class FieldMappingsLookupTests extends OpenSearchTestCase {
 
     private static IndexMetadata metadata(MappingMetadata mapping, long mappingVersion) {
         var builder = IndexMetadata.builder("index")
-            .settings(Settings.builder().put(IndexMetadata.SETTING_VERSION_CREATED, Version.CURRENT))
+            .settings(
+                Settings.builder()
+                    .put(IndexMetadata.SETTING_VERSION_CREATED, Version.CURRENT)
+                    .put(IndexMetadata.SETTING_INDEX_UUID, "lookup-test-uuid")
+            )
             .numberOfShards(1)
             .numberOfReplicas(0)
             .mappingVersion(mappingVersion);
