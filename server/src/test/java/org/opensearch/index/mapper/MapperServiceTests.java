@@ -59,6 +59,7 @@ import org.opensearch.indices.IndicesModule;
 import org.opensearch.indices.InvalidTypeNameException;
 import org.opensearch.indices.analysis.AnalysisModule.AnalysisProvider;
 import org.opensearch.plugins.AnalysisPlugin;
+import org.opensearch.plugins.MapperPlugin;
 import org.opensearch.plugins.Plugin;
 import org.opensearch.test.InternalSettingsPlugin;
 import org.opensearch.test.OpenSearchSingleNodeTestCase;
@@ -84,7 +85,40 @@ public class MapperServiceTests extends OpenSearchSingleNodeTestCase {
 
     @Override
     protected Collection<Class<? extends Plugin>> getPlugins() {
-        return Arrays.asList(InternalSettingsPlugin.class, ReloadableFilterPlugin.class);
+        return Arrays.asList(InternalSettingsPlugin.class, ReloadableFilterPlugin.class, CompanionMapperPlugin.class);
+    }
+
+    public void testMappingUpdateValidatesCompanionAgainstMergedMapping() throws IOException {
+        MapperService service = createIndex("test").mapperService();
+        service.merge("_doc", new CompressedXContent("{\"properties\":{\"companion\":{\"type\":\"object\"}}}"), MergeReason.MAPPING_UPDATE);
+        CompressedXContent update = new CompressedXContent("{\"properties\":{\"owner\":{\"type\":\"companion_owner\"}}}");
+        DocumentMapper merged = service.merge("_doc", update, MergeReason.MAPPING_UPDATE_PREFLIGHT);
+        assertEquals("owner", merged.mappers().generatedFieldOwner("companion"));
+        assertNull(service.generatedFieldOwner("companion"));
+        service.merge("_doc", update, MergeReason.MAPPING_UPDATE);
+        assertEquals("owner", service.generatedFieldOwner("companion"));
+    }
+
+    public static class CompanionMapperPlugin extends Plugin implements MapperPlugin {
+        @Override
+        public Map<String, Mapper.TypeParser> getMappers() {
+            return Map.of("companion_owner", (name, node, context) -> new MockFieldMapper.Builder(name) {
+                @Override
+                public MockFieldMapper build(Mapper.BuilderContext context) {
+                    return new MockFieldMapper(new MockFieldMapper.FakeFieldType(context.path().pathAsText(name)) {
+                        @Override
+                        public Set<String> generatedObjectPaths() {
+                            return Set.of("companion");
+                        }
+                    }) {
+                        @Override
+                        protected String contentType() {
+                            return "companion_owner";
+                        }
+                    };
+                }
+            });
+        }
     }
 
     @Override

@@ -133,6 +133,8 @@ public class GeneratedFieldOwnershipTests extends OpenSearchTestCase {
     }
 
     private static MappingLookup lookup(List<FieldMapper> fields, List<ObjectMapper> objects, List<FieldAliasMapper> aliases) {
-        return new MappingLookup(fields, objects, aliases, 0, Lucene.STANDARD_ANALYZER);
+        MappingLookup lookup = new MappingLookup(fields, objects, aliases, 0, Lucene.STANDARD_ANALYZER);
+        lookup.validateGeneratedFieldOwnership();
+        return lookup;
     }
 }

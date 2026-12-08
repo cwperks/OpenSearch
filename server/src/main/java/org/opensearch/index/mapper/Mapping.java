@@ -100,6 +100,7 @@ public final class Mapping implements ToXContentFragment {
     }
 
     public void validate(MappingLookup mappers) {
+        mappers.validateGeneratedFieldOwnership();
         for (MetadataFieldMapper metadataFieldMapper : metadataMappers) {
             metadataFieldMapper.validate(mappers);
         }

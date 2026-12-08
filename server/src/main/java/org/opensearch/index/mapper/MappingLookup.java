@@ -197,9 +197,6 @@ public final class MappingLookup implements Iterable<Mapper> {
         Map<String, String> owners = new HashMap<>();
         for (FieldMapper mapper : mappers) {
             for (String path : mapper.fieldType().generatedObjectPaths()) {
-                if (objects.containsKey(path) == false) {
-                    throw new MapperParsingException("Generated object [" + path + "] declared by [" + mapper.name() + "] does not exist");
-                }
                 String previous = owners.putIfAbsent(path, mapper.name());
                 if (previous != null && previous.equals(mapper.name()) == false) {
                     throw new MapperParsingException("Generated object [" + path + "] has multiple owners");
@@ -207,7 +204,18 @@ public final class MappingLookup implements Iterable<Mapper> {
             }
         }
         this.generatedObjectOwners = Map.copyOf(owners);
-        for (FieldMapper mapper : mappers) {
+    }
+
+    void validateGeneratedFieldOwnership() {
+        generatedObjectOwners.forEach((path, owner) -> {
+            if (objectMappers.containsKey(path) == false) {
+                throw new MapperParsingException("Generated object [" + path + "] declared by [" + owner + "] does not exist");
+            }
+        });
+        for (Mapper mapper : fieldMappers.values()) {
+            if (mapper instanceof FieldMapper == false) {
+                continue;
+            }
             String field = generatedFieldOwner(mapper.name());
             if (field == null) {
                 continue;
