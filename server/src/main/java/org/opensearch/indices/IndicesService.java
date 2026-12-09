@@ -178,6 +178,7 @@ import org.opensearch.node.Node;
 import org.opensearch.node.remotestore.RemoteStoreNodeAttribute;
 import org.opensearch.plugins.IndexStorePlugin;
 import org.opensearch.plugins.PluginsService;
+import org.opensearch.plugins.SearchPlugin;
 import org.opensearch.plugins.SearchStatsContributor;
 import org.opensearch.repositories.RepositoriesService;
 import org.opensearch.script.ScriptService;
@@ -222,6 +223,7 @@ import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 import static java.util.Collections.emptyList;
@@ -445,6 +447,7 @@ public class IndicesService extends AbstractLifecycleComponent
     private final ClusterService clusterService;
     private final Supplier<TieredStoragePrefetchSettings> tieredStoragePrefetchSettingsSupplier;
     private final Client client;
+    private final Client searchRewriteClient;
     private volatile Map<String, IndexService> indices = emptyMap();
     private final Map<Index, List<PendingDelete>> pendingDeletes = new HashMap<>();
     private final AtomicInteger numUncompletedDeletes = new AtomicInteger();
@@ -578,6 +581,7 @@ public class IndicesService extends AbstractLifecycleComponent
             this.tieredStoragePrefetchSettingsSupplier = () -> null;
         }
         this.client = client;
+        this.searchRewriteClient = wrapSearchRewriteClient(client, pluginsService.filterPlugins(SearchPlugin.class));
         this.idFieldDataEnabled = INDICES_ID_FIELD_DATA_ENABLED_SETTING.get(clusterService.getSettings());
         clusterService.getClusterSettings().addSettingsUpdateConsumer(INDICES_ID_FIELD_DATA_ENABLED_SETTING, this::setIdFieldDataEnabled);
         this.indicesFieldDataCache = new IndicesFieldDataCache(settings, new IndexFieldDataCache.Listener() {
@@ -2368,7 +2372,7 @@ public class IndicesService extends AbstractLifecycleComponent
      * Returns a new {@link QueryRewriteContext} with the given {@code now} provider
      */
     public QueryRewriteContext getRewriteContext(LongSupplier nowInMillis) {
-        return getRewriteContext(nowInMillis, false);
+        return getRewriteContext(nowInMillis, TaskId.EMPTY_TASK_ID);
     }
 
     /**
@@ -2380,7 +2384,9 @@ public class IndicesService extends AbstractLifecycleComponent
         return new BaseQueryRewriteContext(
             xContentRegistry,
             namedWriteableRegistry,
-            parentTaskId != null && parentTaskId.isSet() ? new ParentTaskAssigningClient(client, parentTaskId) : client,
+            parentTaskId != null && parentTaskId.isSet()
+                ? new ParentTaskAssigningClient(searchRewriteClient, parentTaskId)
+                : searchRewriteClient,
             nowInMillis,
             false
         );
@@ -2390,14 +2396,21 @@ public class IndicesService extends AbstractLifecycleComponent
      * Returns a new {@link QueryRewriteContext} for query validation with the given {@code now} provider
      */
     public QueryRewriteContext getValidationRewriteContext(LongSupplier nowInMillis) {
-        return getRewriteContext(nowInMillis, true);
+        return new BaseQueryRewriteContext(xContentRegistry, namedWriteableRegistry, client, nowInMillis, true);
     }
 
-    /**
-     * Returns a new {@link QueryRewriteContext} with the given {@code now} provider
-     */
-    private QueryRewriteContext getRewriteContext(LongSupplier nowInMillis, boolean validate) {
-        return new BaseQueryRewriteContext(xContentRegistry, namedWriteableRegistry, client, nowInMillis, validate);
+    private static Client wrapSearchRewriteClient(Client client, List<SearchPlugin> plugins) {
+        UnaryOperator<Client> wrapper = null;
+        for (SearchPlugin plugin : plugins) {
+            Optional<UnaryOperator<Client>> candidate = plugin.getSearchRewriteClientWrapper();
+            if (candidate.isPresent()) {
+                if (wrapper != null) {
+                    throw new IllegalStateException("more than one plugin provided a search rewrite client wrapper");
+                }
+                wrapper = candidate.get();
+            }
+        }
+        return wrapper == null ? client : Objects.requireNonNull(wrapper.apply(client));
     }
 
     /**

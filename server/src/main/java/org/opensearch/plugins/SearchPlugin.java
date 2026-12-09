@@ -81,6 +81,7 @@ import org.opensearch.search.suggest.Suggest;
 import org.opensearch.search.suggest.Suggester;
 import org.opensearch.search.suggest.SuggestionBuilder;
 import org.opensearch.threadpool.ThreadPool;
+import org.opensearch.transport.client.Client;
 
 import java.io.IOException;
 import java.util.Collection;
@@ -92,6 +93,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 import static java.util.Collections.emptyList;
 import static java.util.Collections.emptyMap;
@@ -102,6 +104,19 @@ import static java.util.Collections.emptyMap;
  * @opensearch.api
  */
 public interface SearchPlugin {
+
+    /**
+     * Optionally wraps the client used by asynchronous coordinator and shard search rewrites. At most one plugin may
+     * supply a wrapper. The wrapper is created once per node and must be safe to share across requests. It should scope
+     * individual dispatches, preserve task parenting and the caller's context on response and failure, and delegate
+     * normal client execution. This does not affect query validation or ordinary search dispatch.
+     *
+     * @return the wrapper factory, or empty to keep the default client
+     */
+    @ExperimentalApi
+    default Optional<UnaryOperator<Client>> getSearchRewriteClientWrapper() {
+        return Optional.empty();
+    }
 
     /**
      * The plugin provider to be used to get the profilers from plugins.
