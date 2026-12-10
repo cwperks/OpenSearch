@@ -161,12 +161,10 @@ public final class RefreshListeners implements ReferenceManager.RefreshListener,
             final int maxRefreshes = getMaxRefreshListeners.getAsInt();
             if (refreshForcers == 0 && maxRefreshes > 0 && (listeners == null || listeners.size() < maxRefreshes)) {
                 ThreadContext.StoredContext storedContext = threadContext.newStoredContext(true);
-                Consumer<Boolean> contextPreservingListener = forced -> {
-                    try (ThreadContext.StoredContext ignore = threadContext.stashContext()) {
-                        storedContext.restore();
-                        listener.accept(forced);
-                    }
-                };
+                Consumer<Boolean> contextPreservingListener = forced -> threadContext.runWithStashedContext(() -> {
+                    storedContext.restore();
+                    listener.accept(forced);
+                });
                 if (listeners == null) {
                     listeners = new ArrayList<>();
                 }

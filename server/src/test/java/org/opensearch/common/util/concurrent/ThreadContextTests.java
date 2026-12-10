@@ -73,6 +73,21 @@ public class ThreadContextTests extends OpenSearchTestCase {
         assertEquals("1", threadContext.getHeader("default"));
     }
 
+    public void testRunWithStashedContextRestoresCallerOnFailure() {
+        ThreadContext threadContext = new ThreadContext(Settings.EMPTY);
+        threadContext.putHeader("caller", "original");
+        IllegalStateException failure = new IllegalStateException("action failed");
+
+        IllegalStateException thrown = expectThrows(IllegalStateException.class, () -> threadContext.runWithStashedContext(() -> {
+            assertNull(threadContext.getHeader("caller"));
+            threadContext.putHeader("caller", "temporary");
+            throw failure;
+        }));
+
+        assertSame(failure, thrown);
+        assertEquals("original", threadContext.getHeader("caller"));
+    }
+
     public void testStashContextWithPersistentHeaders() {
         Settings build = Settings.builder().put("request.headers.default", "1").build();
         ThreadContext threadContext = new ThreadContext(build);
