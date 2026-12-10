@@ -301,29 +301,26 @@ public final class ThreadContext implements Writeable {
             );
             threadLocal.set(threadContextStruct);
         }
-        // this is the context when this method returns
-        final ThreadContextStruct newContext = threadLocal.get();
+        final ThreadContextStruct contextAfterCapture = threadLocal.get();
 
         return () -> {
-            // Re-apply propagator-declared transients from the current context back into the
-            // snapshot being restored. This ensures that transients written after the snapshot
-            // was taken using newStoredContext (e.g. CURRENT_SPAN set by the tracing infrastructure) are not silently
-            // dropped when the security plugin (or any other caller) calls storedContext.restore().
-            // Without this, restore() would blindly overwrite the threadLocal with the original
-            // snapshot, losing any propagated transients that were set after newStoredContext() was called.
-            ThreadContextStruct current = threadLocal.get();
             ThreadContextStruct restoredContext = originalContext;
             if (preserveTransients) {
-                final Map<String, Object> propagated = propagateTransients(current.transientHeaders, current.isSystemContext);
-                if (!propagated.isEmpty()) {
-                    restoredContext = originalContext.putTransientIfAbsent(propagated);
+                // Carry over propagated transients added after capture, such as the current tracing span.
+                final ThreadContextStruct currentContext = threadLocal.get();
+                final Map<String, Object> propagated = propagateTransients(currentContext.transientHeaders, currentContext.isSystemContext);
+                if (propagated.isEmpty() == false) {
+                    restoredContext = restoredContext.putTransientIfAbsent(propagated);
                 }
             }
-            if (preserveResponseHeaders && threadLocal.get() != newContext) {
-                threadLocal.set(restoredContext.putResponseHeaders(threadLocal.get().responseHeaders));
-            } else {
-                threadLocal.set(restoredContext);
+            if (preserveResponseHeaders) {
+                // Read response headers after running the propagators, which can update the context.
+                final ThreadContextStruct currentContext = threadLocal.get();
+                if (currentContext != contextAfterCapture) {
+                    restoredContext = restoredContext.putResponseHeaders(currentContext.responseHeaders);
+                }
             }
+            threadLocal.set(restoredContext);
         };
     }
 
