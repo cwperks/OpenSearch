@@ -180,6 +180,18 @@ public final class ThreadContext implements Writeable {
     }
 
     /**
+     * Runs an action on the calling thread in the context set up by {@link #stashContext()}.
+     * Restores the caller's context when the action returns or throws.
+     *
+     * @param action the action to run with the temporary context
+     */
+    public void runWithStashedContext(Runnable action) {
+        try (StoredContext ignored = stashContext()) {
+            action.run();
+        }
+    }
+
+    /**
      * Captures the current thread context as writeable, allowing it to be serialized out later
      */
     public Writeable captureAsWriteable() {
