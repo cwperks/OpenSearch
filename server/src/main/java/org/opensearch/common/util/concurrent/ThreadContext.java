@@ -272,6 +272,25 @@ public final class ThreadContext implements Writeable {
         boolean preserveTransients,
         Collection<String> transientHeadersToClear
     ) {
+        return newStoredContext(preserveResponseHeaders, preserveTransients, transientHeadersToClear, Collections.emptyList());
+    }
+
+    /**
+     * Opens a restorable scope without the named transients and explicit request headers. Other request state,
+     * including persistent and default headers, is retained.
+     *
+     * @param preserveResponseHeaders whether to retain new response headers on restore
+     * @param preserveTransients whether to retain propagated transients on restore
+     * @param transientHeadersToClear transient keys to omit in the scope
+     * @param requestHeadersToClear explicit request header keys to omit in the scope
+     * @return the restorable scope
+     */
+    public StoredContext newStoredContext(
+        boolean preserveResponseHeaders,
+        boolean preserveTransients,
+        Collection<String> transientHeadersToClear,
+        Collection<String> requestHeadersToClear
+    ) {
         final ThreadContextStruct originalContext = threadLocal.get();
         final Map<String, Object> newTransientHeaders = new HashMap<>(originalContext.transientHeaders);
 
@@ -290,9 +309,15 @@ public final class ThreadContext implements Writeable {
             }
         }
 
-        if (transientHeadersModified == true) {
+        Map<String, String> requestHeaders = originalContext.requestHeaders;
+        if (requestHeadersToClear.stream().anyMatch(requestHeaders::containsKey)) {
+            requestHeaders = new HashMap<>(requestHeaders);
+            requestHeaders.keySet().removeAll(requestHeadersToClear);
+        }
+
+        if (transientHeadersModified || requestHeaders != originalContext.requestHeaders) {
             ThreadContextStruct threadContextStruct = new ThreadContextStruct(
-                originalContext.requestHeaders,
+                requestHeaders,
                 originalContext.responseHeaders,
                 newTransientHeaders,
                 originalContext.persistentHeaders,
