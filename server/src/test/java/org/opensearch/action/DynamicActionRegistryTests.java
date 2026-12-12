@@ -67,14 +67,14 @@ public class DynamicActionRegistryTests extends OpenSearchTestCase {
         DynamicActionRegistry registry = new DynamicActionRegistry();
         NamedRoute route = new NamedRoute.Builder().method(RestRequest.Method.GET)
             .path("/foo")
-            .uniqueName("foo")
+            .uniqueName("cluster:foo")
             .legacyActionNames(Set.of("cluster:admin/opensearch/foo", "cluster:admin/opendistro/foo"))
             .build();
         registry.registerDynamicRoute(route, mock(RestSendToExtensionAction.class));
 
         Set<String> snapshot = registry.getRegisteredActionNames();
-        assertEquals(Set.of("foo", "cluster:admin/opensearch/foo", "cluster:admin/opendistro/foo"), snapshot);
-        assertEquals(List.of("cluster:admin/opendistro/foo", "cluster:admin/opensearch/foo", "foo"), new ArrayList<>(snapshot));
+        assertEquals(Set.of("cluster:foo", "cluster:admin/opensearch/foo", "cluster:admin/opendistro/foo"), snapshot);
+        assertEquals(List.of("cluster:admin/opendistro/foo", "cluster:admin/opensearch/foo", "cluster:foo"), new ArrayList<>(snapshot));
         registry.unregisterDynamicRoute(route);
         assertTrue(registry.getRegisteredActionNames().isEmpty());
         assertEquals(3, snapshot.size());
@@ -129,24 +129,24 @@ public class DynamicActionRegistryTests extends OpenSearchTestCase {
     public void testDynamicActionRegistryWithNamedRoutes() {
         RestSendToExtensionAction action = mock(RestSendToExtensionAction.class);
         RestSendToExtensionAction action2 = mock(RestSendToExtensionAction.class);
-        NamedRoute r1 = new NamedRoute.Builder().method(RestRequest.Method.GET).path("/foo").uniqueName("foo").build();
-        NamedRoute r2 = new NamedRoute.Builder().method(RestRequest.Method.PUT).path("/bar").uniqueName("bar").build();
+        NamedRoute r1 = new NamedRoute.Builder().method(RestRequest.Method.GET).path("/foo").uniqueName("cluster:foo").build();
+        NamedRoute r2 = new NamedRoute.Builder().method(RestRequest.Method.PUT).path("/bar").uniqueName("cluster:bar").build();
         RestHandler.Route r3 = new RestHandler.Route(RestRequest.Method.DELETE, "/foo");
 
         DynamicActionRegistry registry = new DynamicActionRegistry();
         registry.registerDynamicRoute(r1, action);
         registry.registerDynamicRoute(r2, action2);
 
-        assertTrue(registry.isActionRegistered("foo"));
+        assertTrue(registry.isActionRegistered("cluster:foo"));
         assertEquals(action, registry.get(r1));
-        assertTrue(registry.isActionRegistered("bar"));
+        assertTrue(registry.isActionRegistered("cluster:bar"));
         assertEquals(action2, registry.get(r2));
         assertNull(registry.get(r3));
 
         registry.unregisterDynamicRoute(r2);
 
-        assertTrue(registry.isActionRegistered("foo"));
-        assertFalse(registry.isActionRegistered("bar"));
+        assertTrue(registry.isActionRegistered("cluster:foo"));
+        assertFalse(registry.isActionRegistered("cluster:bar"));
     }
 
     public void testDynamicActionRegistryWithNamedRoutesAndLegacyActionNames() {
@@ -154,12 +154,12 @@ public class DynamicActionRegistryTests extends OpenSearchTestCase {
         RestSendToExtensionAction action2 = mock(RestSendToExtensionAction.class);
         NamedRoute r1 = new NamedRoute.Builder().method(RestRequest.Method.GET)
             .path("/foo")
-            .uniqueName("foo")
+            .uniqueName("cluster:foo")
             .legacyActionNames(Set.of("cluster:admin/opensearch/abc/foo"))
             .build();
         NamedRoute r2 = new NamedRoute.Builder().method(RestRequest.Method.PUT)
             .path("/bar")
-            .uniqueName("bar")
+            .uniqueName("cluster:bar")
             .legacyActionNames(Set.of("cluster:admin/opensearch/xyz/bar"))
             .build();
 
