@@ -31,6 +31,7 @@ import org.opensearch.gradle.MavenFilteringHack
 import org.opensearch.gradle.OS
 import org.opensearch.gradle.info.BuildParams
 import org.redline_rpm.header.Flags
+import org.redline_rpm.payload.Directive
 
 import java.nio.file.Files
 import java.nio.file.Path
@@ -63,7 +64,7 @@ import java.util.regex.Pattern
  */
 
 plugins {
-  id "com.netflix.nebula.ospackage-base" version "12.3.0"
+  id "com.netflix.nebula.ospackage-base" version "14.0.2"
 }
 
 void addProcessFilesTask(String type, boolean jdk) {
@@ -106,6 +107,7 @@ addProcessFilesTask('rpm', false)
 // since we have different templated files that need to be consumed, but the structure
 // is the same
 Closure commonPackageConfig(String type, boolean jdk, String architecture) {
+  def configNoReplace = new Directive(Directive.RPMFILE_CONFIG | Directive.RPMFILE_NOREPLACE)
   return {
     onlyIf {
       OS.current().equals(OS.WINDOWS) == false
@@ -243,12 +245,12 @@ Closure commonPackageConfig(String type, boolean jdk, String architecture) {
       permissionGroup 'opensearch'
       includeEmptyDirs = true
       createDirectoryEntry = true
-      fileType CONFIG | NOREPLACE
+      fileType configNoReplace
     }
     String envFile = expansionsForDistribution(type, jdk)['path.env']
     configurationFile envFile
     into(new File(envFile).getParent()) {
-      fileType CONFIG | NOREPLACE
+      fileType configNoReplace
       permissionGroup 'opensearch'
       filePermissions {
         unix 0660
@@ -264,14 +266,14 @@ Closure commonPackageConfig(String type, boolean jdk, String architecture) {
       }
     }
     into('/usr/lib/systemd/system') {
-      fileType CONFIG | NOREPLACE
+      fileType configNoReplace
       from "${packagingFiles}/systemd/opensearch.service"
       filePermissions {
         unix 0644
       }
     }
     into('/usr/lib/sysctl.d') {
-      fileType CONFIG | NOREPLACE
+      fileType configNoReplace
       from "${packagingFiles}/systemd/sysctl/opensearch.conf"
       filePermissions {
         unix 0644
@@ -290,7 +292,7 @@ Closure commonPackageConfig(String type, boolean jdk, String architecture) {
       filePermissions {
         unix 0750
       }
-      fileType CONFIG | NOREPLACE
+      fileType configNoReplace
       from "${packagingFiles}/init.d/opensearch"
     }
 
