@@ -32,17 +32,16 @@
 
 package org.opensearch.gradle.precommit;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-
-import com.networknt.schema.JsonSchema;
-import com.networknt.schema.JsonSchemaException;
-import com.networknt.schema.JsonSchemaFactory;
-import com.networknt.schema.SchemaValidatorsConfig;
-import com.networknt.schema.SpecVersion;
-import com.networknt.schema.ValidationMessage;
+import com.networknt.schema.Error;
+import com.networknt.schema.Schema;
+import com.networknt.schema.SchemaException;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SchemaRegistryConfig;
+import com.networknt.schema.SpecificationVersion;
+import com.networknt.schema.regex.JoniRegularExpressionFactory;
+import com.networknt.schema.serialization.JsonMapperFactory;
 
 import org.gradle.api.DefaultTask;
-import org.gradle.api.UncheckedIOException;
 import org.gradle.api.file.FileCollection;
 import org.gradle.api.tasks.InputFile;
 import org.gradle.api.tasks.InputFiles;
@@ -58,6 +57,7 @@ import java.io.PrintWriter;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.StreamSupport;
@@ -67,7 +67,6 @@ import java.util.stream.StreamSupport;
  */
 public class ValidateJsonAgainstSchemaTask extends DefaultTask {
 
-    private final ObjectMapper mapper = new ObjectMapper();
     private File jsonSchema;
     private File report;
     private FileCollection inputFiles;
@@ -104,10 +103,15 @@ public class ValidateJsonAgainstSchemaTask extends DefaultTask {
     public void validate(InputChanges inputChanges) throws IOException {
         File jsonSchemaOnDisk = getJsonSchema();
         getLogger().debug("JSON schema : [{}]", jsonSchemaOnDisk.getAbsolutePath());
-        SchemaValidatorsConfig config = new SchemaValidatorsConfig();
-        config.setEcma262Validator(true);
-        JsonSchemaFactory factory = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V7);
-        JsonSchema jsonSchema = factory.getSchema(mapper.readTree(jsonSchemaOnDisk), config);
+        SchemaRegistryConfig config = SchemaRegistryConfig.builder()
+            .regularExpressionFactory(JoniRegularExpressionFactory.getInstance())
+            .build();
+        SchemaRegistry registry = SchemaRegistry.withDefaultDialect(
+            SpecificationVersion.DRAFT_7,
+            builder -> builder.schemaRegistryConfig(config)
+        );
+        var mapper = JsonMapperFactory.getInstance();
+        Schema jsonSchema = registry.getSchema(mapper.readTree(jsonSchemaOnDisk));
         Map<File, Set<String>> errors = new LinkedHashMap<>();
         // incrementally evaluate input files
         StreamSupport.stream(inputChanges.getFileChanges(getInputFiles()).spliterator(), false)
@@ -117,12 +121,8 @@ public class ValidateJsonAgainstSchemaTask extends DefaultTask {
                 if (file.isDirectory() == false) {
                     // validate all files and hold on to errors for a complete report if there are failures
                     getLogger().debug("Validating JSON [{}]", file.getName());
-                    try {
-                        Set<ValidationMessage> validationMessages = jsonSchema.validate(mapper.readTree(file));
-                        maybeLogAndCollectError(validationMessages, errors, file);
-                    } catch (IOException e) {
-                        throw new UncheckedIOException(e);
-                    }
+                    List<Error> validationMessages = jsonSchema.validate(mapper.readTree(file));
+                    maybeLogAndCollectError(validationMessages, errors, file);
                 }
             });
         if (errors.isEmpty()) {
@@ -142,12 +142,12 @@ public class ValidateJsonAgainstSchemaTask extends DefaultTask {
             sb.append(
                 String.format("JSON validation failed: %d files contained %d violations", errors.keySet().size(), errors.values().size())
             );
-            throw new JsonSchemaException(sb.toString());
+            throw new SchemaException(sb.toString());
         }
     }
 
-    private void maybeLogAndCollectError(Set<ValidationMessage> messages, Map<File, Set<String>> errors, File file) {
-        for (ValidationMessage message : messages) {
+    private void maybeLogAndCollectError(List<Error> messages, Map<File, Set<String>> errors, File file) {
+        for (Error message : messages) {
             getLogger().error("[validate JSON][ERROR][{}][{}]", file.getName(), message.toString());
             errors.computeIfAbsent(file, k -> new LinkedHashSet<>())
                 .add(String.format("%s: %s", file.getAbsolutePath(), message.toString()));
