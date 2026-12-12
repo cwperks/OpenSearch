@@ -549,7 +549,8 @@ public class SearchService extends AbstractLifecycleComponent implements IndexEv
         Collection<ConcurrentSearchRequestDecider.Factory> concurrentSearchDeciderFactories,
         List<SearchPlugin.ProfileMetricsProvider> pluginProfilers,
         WorkloadGroupService workloadGroupService,
-        List<IndexAwareSearchRequestProcessor> indexAwareSearchRequestProcessors
+        List<IndexAwareSearchRequestProcessor> indexAwareSearchRequestProcessors,
+        IndexMappingSourceCache indexMappingSourceCache
     ) {
         Settings settings = clusterService.getSettings();
         this.threadPool = threadPool;
@@ -625,16 +626,7 @@ public class SearchService extends AbstractLifecycleComponent implements IndexEv
         this.pluginProfilers = pluginProfilers;
 
         this.indexAwareSearchRequestProcessors = indexAwareSearchRequestProcessors;
-        this.indexMappingSourceCache = new IndexMappingSourceCache(settings);
-        if (indexAwareSearchRequestProcessors.isEmpty() == false) {
-            // The mapping cache keeps one entry per index it has been asked about, until its size bound evicts
-            // it. Drop the entry of a deleted index right away rather than leave it to the bound.
-            clusterService.addListener(event -> {
-                for (Index deleted : event.indicesDeleted()) {
-                    indexMappingSourceCache.remove(deleted);
-                }
-            });
-        }
+        this.indexMappingSourceCache = indexMappingSourceCache;
 
         // Initialize QueryRewriterRegistry with cluster settings so TermsMergingRewriter
         // can register its settings update consumer

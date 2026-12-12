@@ -41,6 +41,7 @@ import org.opensearch.plugins.Plugin;
 import org.opensearch.script.ScriptService;
 import org.opensearch.search.fetch.FetchPhase;
 import org.opensearch.search.indexaware.IndexAwareSearchRequestProcessor;
+import org.opensearch.search.indexaware.IndexMappingSourceCache;
 import org.opensearch.search.internal.ReaderContext;
 import org.opensearch.search.query.QueryPhase;
 import org.opensearch.tasks.TaskResourceTrackingService;
@@ -104,7 +105,8 @@ public class MockSearchService extends SearchService {
         Executor indexSearcherExecutor,
         TaskResourceTrackingService taskResourceTrackingService,
         WorkloadGroupService workloadGroupService,
-        List<IndexAwareSearchRequestProcessor> indexAwareSearchRequestProcessors
+        List<IndexAwareSearchRequestProcessor> indexAwareSearchRequestProcessors,
+        IndexMappingSourceCache indexMappingSourceCache
     ) {
         super(
             clusterService,
@@ -121,7 +123,8 @@ public class MockSearchService extends SearchService {
             Collections.emptyList(),
             Collections.emptyList(),
             workloadGroupService,
-            indexAwareSearchRequestProcessors
+            indexAwareSearchRequestProcessors,
+            indexMappingSourceCache
         );
     }
 

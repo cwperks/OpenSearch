@@ -63,6 +63,7 @@ import org.opensearch.search.SearchService;
 import org.opensearch.search.deciders.ConcurrentSearchRequestDecider;
 import org.opensearch.search.fetch.FetchPhase;
 import org.opensearch.search.indexaware.IndexAwareSearchRequestProcessor;
+import org.opensearch.search.indexaware.IndexMappingSourceCache;
 import org.opensearch.search.query.QueryPhase;
 import org.opensearch.tasks.TaskResourceTrackingService;
 import org.opensearch.telemetry.tracing.Tracer;
@@ -180,7 +181,8 @@ public class MockNode extends Node {
         Collection<ConcurrentSearchRequestDecider.Factory> concurrentSearchDeciderFactories,
         List<SearchPlugin.ProfileMetricsProvider> pluginProfilers,
         WorkloadGroupService workloadGroupService,
-        List<IndexAwareSearchRequestProcessor> indexAwareSearchRequestProcessors
+        List<IndexAwareSearchRequestProcessor> indexAwareSearchRequestProcessors,
+        IndexMappingSourceCache indexMappingSourceCache
     ) {
         if (getPluginsService().filterPlugins(MockSearchService.TestPlugin.class).isEmpty()) {
             return super.newSearchService(
@@ -198,7 +200,8 @@ public class MockNode extends Node {
                 concurrentSearchDeciderFactories,
                 pluginProfilers,
                 workloadGroupService,
-                indexAwareSearchRequestProcessors
+                indexAwareSearchRequestProcessors,
+                indexMappingSourceCache
             );
         }
         return new MockSearchService(
@@ -213,7 +216,8 @@ public class MockNode extends Node {
             indexSearcherExecutor,
             taskResourceTrackingService,
             workloadGroupService,
-            indexAwareSearchRequestProcessors
+            indexAwareSearchRequestProcessors,
+            indexMappingSourceCache
         );
     }
 

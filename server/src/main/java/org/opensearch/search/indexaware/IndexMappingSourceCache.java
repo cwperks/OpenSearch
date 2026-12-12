@@ -19,6 +19,7 @@ import org.opensearch.core.common.unit.ByteSizeValue;
 import org.opensearch.core.index.Index;
 
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,8 +27,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutionException;
 
 /**
- * Node-level cache of the field mappings of indices, so an {@link IndexAwareSearchRequestProcessor} across
- * many requests over time &mdash; not just within one request &mdash; never re-parses an unchanged mapping.
+ * Node-level cache of index field mappings shared by index-aware search and plugin components.
  * <p>
  * {@code MappingMetadata#sourceAsMap()} decompresses and re-parses the mapping on every call, with no
  * caching of its own. Without this, an alias over many indices with large mappings pays that cost on every
@@ -54,7 +54,7 @@ import java.util.concurrent.ExecutionException;
 public final class IndexMappingSourceCache {
 
     /**
-     * The estimated heap the parsed field mappings cached for {@link IndexAwareSearchRequestProcessor}s may
+     * The estimated heap the shared cache of parsed field mappings may
      * take on a node, as a size or a percentage of the heap, like {@code indices.requests.cache.size}. Beyond
      * it, the least recently used index's entry is evicted, and a search on that index parses its mapping
      * again. {@code 0} caches nothing. Read once at node start.
@@ -207,9 +207,10 @@ public final class IndexMappingSourceCache {
             }
             return Collections.unmodifiableList(copy);
         }
-        // A string, number or boolean: sizeOfObject measures these exactly.
-        bytes[0] += RamUsageEstimator.sizeOfObject(value);
-        return value;
+        // An embedded binary value would otherwise leave a mutable byte array in the cached map.
+        final Object scalar = value instanceof byte[] binary ? Base64.getEncoder().encodeToString(binary) : value;
+        bytes[0] += RamUsageEstimator.sizeOfObject(scalar);
+        return scalar;
     }
 
     /** The hash table length a {@code LinkedHashMap} sized for {@code size} entries allocates. */
