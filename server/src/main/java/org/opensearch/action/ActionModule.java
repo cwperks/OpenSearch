@@ -334,13 +334,8 @@ import org.opensearch.common.settings.SettingsFilter;
 import org.opensearch.common.util.FeatureFlags;
 import org.opensearch.core.action.ActionResponse;
 import org.opensearch.core.indices.breaker.CircuitBreakerService;
-import org.opensearch.extensions.ExtensionsManager;
-import org.opensearch.extensions.action.ExtensionProxyAction;
-import org.opensearch.extensions.action.ExtensionProxyTransportAction;
-import org.opensearch.extensions.rest.RestInitializeExtensionAction;
 import org.opensearch.extensions.rest.RestSendToExtensionAction;
 import org.opensearch.http.HttpTransportSettings;
-import org.opensearch.identity.IdentityService;
 import org.opensearch.index.seqno.RetentionLeaseActions;
 import org.opensearch.indices.SystemIndices;
 import org.opensearch.persistent.CompletionPersistentTaskAction;
@@ -589,7 +584,6 @@ public class ActionModule extends AbstractModule {
     private final RequestValidators<PutMappingRequest> mappingRequestValidators;
     private final RequestValidators<IndicesAliasesRequest> indicesAliasesRequestRequestValidators;
     private final ThreadPool threadPool;
-    private final ExtensionsManager extensionsManager;
     private final SystemIndices systemIndices;
     private final ResponseLimitSettings responseLimitSettings;
 
@@ -604,9 +598,7 @@ public class ActionModule extends AbstractModule {
         NodeClient nodeClient,
         CircuitBreakerService circuitBreakerService,
         UsageService usageService,
-        SystemIndices systemIndices,
-        IdentityService identityService,
-        ExtensionsManager extensionsManager
+        SystemIndices systemIndices
     ) {
         this.settings = settings;
         this.indexNameExpressionResolver = indexNameExpressionResolver;
@@ -615,7 +607,6 @@ public class ActionModule extends AbstractModule {
         this.settingsFilter = settingsFilter;
         this.actionPlugins = actionPlugins;
         this.threadPool = threadPool;
-        this.extensionsManager = extensionsManager;
         this.systemIndices = systemIndices;
         actions = setupActions(actionPlugins);
         actionFilters = setupActionFilters(actionPlugins);
@@ -852,11 +843,6 @@ public class ActionModule extends AbstractModule {
 
         // Remote Store
         actions.register(RestoreRemoteStoreAction.INSTANCE, TransportRestoreRemoteStoreAction.class);
-
-        if (FeatureFlags.isEnabled(FeatureFlags.EXTENSIONS)) {
-            // ExtensionProxyAction
-            actions.register(ExtensionProxyAction.INSTANCE, ExtensionProxyTransportAction.class);
-        }
 
         // Decommission actions
         actions.register(DecommissionAction.INSTANCE, TransportDecommissionAction.class);
@@ -1098,11 +1084,6 @@ public class ActionModule extends AbstractModule {
         // Deployment API
         registerHandler.accept(new RestTransitionDeploymentAction());
         registerHandler.accept(new RestGetDeploymentAction());
-
-        // Extensions API
-        if (FeatureFlags.isEnabled(FeatureFlags.EXTENSIONS)) {
-            registerHandler.accept(new RestInitializeExtensionAction(extensionsManager));
-        }
 
         for (ActionPlugin plugin : actionPlugins) {
             for (RestHandler handler : plugin.getRestHandlers(

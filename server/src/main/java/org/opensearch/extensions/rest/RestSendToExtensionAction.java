@@ -19,10 +19,6 @@ import org.opensearch.core.xcontent.MediaType;
 import org.opensearch.extensions.DiscoveryExtensionNode;
 import org.opensearch.extensions.ExtensionsManager;
 import org.opensearch.http.HttpRequest;
-import org.opensearch.identity.IdentityService;
-import org.opensearch.identity.Subject;
-import org.opensearch.identity.tokens.OnBehalfOfClaims;
-import org.opensearch.identity.tokens.TokenManager;
 import org.opensearch.rest.BaseRestHandler;
 import org.opensearch.rest.BytesRestResponse;
 import org.opensearch.rest.NamedRoute;
@@ -67,7 +63,6 @@ public class RestSendToExtensionAction extends BaseRestHandler {
     private final String pathPrefix;
     private final DiscoveryExtensionNode discoveryExtensionNode;
     private final TransportService transportService;
-    private final IdentityService identityService;
 
     private static final Set<String> allowList = Set.of("Content-Type");
     private static final Set<String> denyList = Set.of("Authorization", "Proxy-Authorization");
@@ -83,8 +78,7 @@ public class RestSendToExtensionAction extends BaseRestHandler {
         RegisterRestActionsRequest restActionsRequest,
         DiscoveryExtensionNode discoveryExtensionNode,
         TransportService transportService,
-        DynamicActionRegistry dynamicActionRegistry,
-        IdentityService identityService
+        DynamicActionRegistry dynamicActionRegistry
     ) {
         this.pathPrefix = "/_extensions/_" + restActionsRequest.getUniqueId();
         RestRequest.Method method;
@@ -149,7 +143,6 @@ public class RestSendToExtensionAction extends BaseRestHandler {
 
         this.discoveryExtensionNode = discoveryExtensionNode;
         this.transportService = transportService;
-        this.identityService = identityService;
     }
 
     @Override
@@ -244,30 +237,14 @@ public class RestSendToExtensionAction extends BaseRestHandler {
 
         try {
 
-            // Will be replaced with ExtensionTokenProcessor and PrincipalIdentifierToken classes from feature/identity
-
             Map<String, List<String>> filteredHeaders = filterHeaders(headers, allowList, denyList);
-
-            TokenManager tokenManager = identityService.getTokenManager();
-            Subject subject = this.identityService.getCurrentSubject();
-            OnBehalfOfClaims claims = new OnBehalfOfClaims(discoveryExtensionNode.getId(), subject.getPrincipal().getName());
 
             transportService.sendRequest(
                 discoveryExtensionNode,
                 ExtensionsManager.REQUEST_REST_EXECUTE_ON_EXTENSION_ACTION,
                 // DO NOT INCLUDE HEADERS WITH SECURITY OR PRIVACY INFORMATION
                 // SEE https://github.com/opensearch-project/OpenSearch/issues/4429
-                new ExtensionRestRequest(
-                    method,
-                    uri,
-                    path,
-                    params,
-                    filteredHeaders,
-                    contentType,
-                    content,
-                    tokenManager.issueOnBehalfOfToken(subject, claims).asAuthHeaderValue(),
-                    httpVersion
-                ),
+                new ExtensionRestRequest(method, uri, path, params, filteredHeaders, contentType, content, httpVersion),
                 restExecuteOnExtensionResponseHandler
             );
             inProgressFuture.orTimeout(ExtensionsManager.EXTENSION_REQUEST_WAIT_TIMEOUT, TimeUnit.SECONDS).join();

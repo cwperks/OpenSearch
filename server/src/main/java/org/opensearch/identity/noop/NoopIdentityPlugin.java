@@ -10,7 +10,6 @@ package org.opensearch.identity.noop;
 
 import org.opensearch.identity.PluginSubject;
 import org.opensearch.identity.Subject;
-import org.opensearch.identity.tokens.TokenManager;
 import org.opensearch.plugins.IdentityPlugin;
 import org.opensearch.plugins.Plugin;
 import org.opensearch.threadpool.ThreadPool;
@@ -37,15 +36,6 @@ public class NoopIdentityPlugin implements IdentityPlugin {
     @Override
     public Subject getCurrentSubject() {
         return new NoopSubject();
-    }
-
-    /**
-     * Get a new NoopTokenManager
-     * @return Must never return null
-     */
-    @Override
-    public TokenManager getTokenManager() {
-        return new NoopTokenManager();
     }
 
     @Override

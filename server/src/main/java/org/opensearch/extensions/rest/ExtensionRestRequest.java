@@ -9,9 +9,7 @@
 package org.opensearch.extensions.rest;
 
 import org.opensearch.OpenSearchParseException;
-import org.opensearch.Version;
 import org.opensearch.common.xcontent.LoggingDeprecationHandler;
-import org.opensearch.common.xcontent.XContentType;
 import org.opensearch.core.common.bytes.BytesReference;
 import org.opensearch.core.common.io.stream.StreamInput;
 import org.opensearch.core.common.io.stream.StreamOutput;
@@ -31,8 +29,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-import static java.util.Objects.requireNonNull;
-
 /**
  * Request to execute REST actions on extension node.
  * This contains necessary portions of a {@link RestRequest} object, but does not pass the full request for security concerns.
@@ -48,9 +44,6 @@ public class ExtensionRestRequest extends TransportRequest {
     private Map<String, List<String>> headers;
     private MediaType mediaType = null;
     private BytesReference content;
-    // The owner of this request object
-    // Will be replaced with PrincipalIdentifierToken class from feature/identity
-    private String principalIdentifierToken;
     private HttpRequest.HttpVersion httpVersion;
 
     // Tracks consumed parameters and content
@@ -58,7 +51,7 @@ public class ExtensionRestRequest extends TransportRequest {
     private boolean contentConsumed = false;
 
     /**
-     * This object can be instantiated given method, uri, params, content and identifier
+     * This object can be instantiated given method, uri, params and content
      *
      * @param method              of type {@link Method}
      * @param uri                 the REST uri string (excluding the query)
@@ -67,7 +60,6 @@ public class ExtensionRestRequest extends TransportRequest {
      * @param headers             the REST headers
      * @param mediaType           the content type, or null for plain text or no content
      * @param content             the REST request content
-     * @param principalIdentifier the owner of this request
      * @param httpVersion         the REST HTTP protocol version
      */
     public ExtensionRestRequest(
@@ -78,7 +70,6 @@ public class ExtensionRestRequest extends TransportRequest {
         Map<String, List<String>> headers,
         MediaType mediaType,
         BytesReference content,
-        String principalIdentifier,
         HttpRequest.HttpVersion httpVersion
     ) {
         this.method = method;
@@ -88,7 +79,6 @@ public class ExtensionRestRequest extends TransportRequest {
         this.headers = headers;
         this.mediaType = mediaType;
         this.content = content;
-        this.principalIdentifierToken = requireNonNull(principalIdentifier);
         this.httpVersion = httpVersion;
     }
 
@@ -106,14 +96,9 @@ public class ExtensionRestRequest extends TransportRequest {
         params = in.readMap(StreamInput::readString, StreamInput::readString);
         headers = in.readMap(StreamInput::readString, StreamInput::readStringList);
         if (in.readBoolean()) {
-            if (in.getVersion().onOrAfter(Version.V_2_10_0)) {
-                mediaType = in.readMediaType();
-            } else {
-                mediaType = in.readEnum(XContentType.class);
-            }
+            mediaType = in.readMediaType();
         }
         content = in.readBytesReference();
-        principalIdentifierToken = in.readString();
         httpVersion = in.readEnum(HttpRequest.HttpVersion.class);
     }
 
@@ -127,14 +112,9 @@ public class ExtensionRestRequest extends TransportRequest {
         out.writeMap(headers, StreamOutput::writeString, StreamOutput::writeStringCollection);
         out.writeBoolean(mediaType != null);
         if (mediaType != null) {
-            if (out.getVersion().onOrAfter(Version.V_2_10_0)) {
-                mediaType.writeTo(out);
-            } else {
-                out.writeEnum((XContentType) mediaType);
-            }
+            mediaType.writeTo(out);
         }
         out.writeBytesReference(content);
-        out.writeString(principalIdentifierToken);
         out.writeEnum(httpVersion);
     }
 
@@ -282,7 +262,7 @@ public class ExtensionRestRequest extends TransportRequest {
     }
 
     /**
-     * Gets a parser for the contents of this request if there is content, an xContentType, and a principal identifier.
+     * Gets a parser for the contents of this request if there is content and a content type.
      *
      * @param xContentRegistry The extension's xContentRegistry
      * @return A parser for the given content and content type.
@@ -293,17 +273,7 @@ public class ExtensionRestRequest extends TransportRequest {
         if (!hasContent() || getXContentType() == null) {
             throw new OpenSearchParseException("There is no request body or the ContentType is invalid.");
         }
-        if (getRequestIssuerIdentity() == null) {
-            throw new OpenSearchParseException("There is no request body or the requester identity is invalid.");
-        }
         return getXContentType().xContent().createParser(xContentRegistry, LoggingDeprecationHandler.INSTANCE, content.streamInput());
-    }
-
-    /**
-     * @return This REST request issuer's identity token
-     */
-    public String getRequestIssuerIdentity() {
-        return principalIdentifierToken;
     }
 
     /**
@@ -329,8 +299,6 @@ public class ExtensionRestRequest extends TransportRequest {
             + mediaType
             + ", contentLength="
             + content.length()
-            + ", requester="
-            + principalIdentifierToken
             + ", httpVersion="
             + httpVersion
             + "}";
@@ -348,12 +316,11 @@ public class ExtensionRestRequest extends TransportRequest {
             && Objects.equals(headers, that.headers)
             && Objects.equals(mediaType, that.mediaType)
             && Objects.equals(content, that.content)
-            && Objects.equals(principalIdentifierToken, that.principalIdentifierToken)
             && Objects.equals(httpVersion, that.httpVersion);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(method, uri, path, params, headers, mediaType, content, principalIdentifierToken, httpVersion);
+        return Objects.hash(method, uri, path, params, headers, mediaType, content, httpVersion);
     }
 }
