@@ -20,7 +20,6 @@ import org.opensearch.tasks.CancellableTask;
 import org.opensearch.tasks.TaskManager;
 import org.opensearch.test.OpenSearchIntegTestCase;
 import org.opensearch.transport.TransportService;
-import org.opensearch.transport.client.node.NodeClient;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -77,11 +76,11 @@ public class ManagedScrollIT extends OpenSearchIntegTestCase {
 
     private CancellableTask scan(BiConsumer<SearchHits, ActionListener<ManagedScroll.Decision>> consumer, ActionListener<Void> completion) {
         String node = internalCluster().getDataNodeNames().iterator().next();
-        NodeClient client = internalCluster().getInstance(NodeClient.class, node);
+        ManagedScroll scans = internalCluster().getInstance(ManagedScroll.class, node);
         TaskManager tasks = internalCluster().getInstance(TransportService.class, node).getTaskManager();
         SearchRequest request = new SearchRequest("docs").source(new SearchSourceBuilder().size(2)).scroll(TimeValue.timeValueMinutes(1));
         CancellableTask parent = (CancellableTask) tasks.register("transport", SearchAction.NAME, request);
-        ManagedScroll.scan(client, parent, request, consumer, ActionListener.runBefore(completion, () -> tasks.unregister(parent)));
+        scans.scan(parent, request, consumer, ActionListener.runBefore(completion, () -> tasks.unregister(parent)));
         return parent;
     }
 

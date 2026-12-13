@@ -53,7 +53,7 @@ public class ManagedScrollTests extends OpenSearchTestCase {
         ThreadContext context = pool.getThreadContext();
         context.putHeader("caller", "alice");
         PlainActionFuture<ActionListener<ManagedScroll.Decision>> held = PlainActionFuture.newFuture();
-        ManagedScroll.scan(new RecordingClient(), parent, request, (hits, next) -> held.onResponse(next), done);
+        service(new RecordingClient()).scan(parent, request, (hits, next) -> held.onResponse(next), done);
         assertFalse(done.isDone());
         try (ThreadContext.StoredContext ignored = context.stashContext()) {
             context.putHeader("caller", "worker");
@@ -72,7 +72,7 @@ public class ManagedScrollTests extends OpenSearchTestCase {
         RecordingClient client = new RecordingClient();
         client.failCleanup = true;
         IllegalStateException failure = new IllegalStateException("consumer");
-        ManagedScroll.scan(client, parent, request, (hits, next) -> { throw failure; }, done);
+        service(client).scan(parent, request, (hits, next) -> { throw failure; }, done);
         assertSame(failure, expectThrows(IllegalStateException.class, () -> done.actionGet(5, TimeUnit.SECONDS)));
         assertEquals("cleanup", failure.getSuppressed()[0].getMessage());
         assertEquals(List.of("first"), cleared);
@@ -82,7 +82,7 @@ public class ManagedScrollTests extends OpenSearchTestCase {
         pool.getThreadContext().putHeader("caller", "alice");
         RecordingClient client = new RecordingClient();
         client.denial = new OpenSearchSecurityException("scroll denied");
-        ManagedScroll.scan(client, parent, request, (hits, next) -> next.onResponse(ManagedScroll.Decision.CONTINUE), done);
+        service(client).scan(parent, request, (hits, next) -> next.onResponse(ManagedScroll.Decision.CONTINUE), done);
         assertSame(client.denial, expectThrows(OpenSearchSecurityException.class, () -> done.actionGet(5, TimeUnit.SECONDS)));
         assertEquals(List.of("first"), cleared);
     }
@@ -91,9 +91,13 @@ public class ManagedScrollTests extends OpenSearchTestCase {
         pool.getThreadContext().putHeader("caller", "alice");
         RecordingClient client = new RecordingClient();
         client.timeout = true;
-        ManagedScroll.scan(client, parent, request, (hits, next) -> fail("partial page"), done);
+        service(client).scan(parent, request, (hits, next) -> fail("partial page"), done);
         expectThrows(IllegalStateException.class, () -> done.actionGet(5, TimeUnit.SECONDS));
         assertEquals(List.of("first"), cleared);
+    }
+
+    private ManagedScroll service(NodeClient client) {
+        return new ManagedScroll(client, client::searchScroll, client::clearScroll);
     }
 
     private class RecordingClient extends NodeClient {
