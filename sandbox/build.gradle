@@ -60,6 +60,8 @@ subprojects {
       force "org.apache.calcite:calcite-linq4j:${patchedCalciteVersion}"
       force "org.apache.calcite.avatica:avatica-core:${libVersions['avatica']}"
       force "com.jayway.jsonpath:json-path:${libVersions['jsonpath']}"
+      // Align Substrait's transitive dependency with the server and Arrow Flight.
+      force "com.google.protobuf:protobuf-java:${libVersions['protobuf']}"
     }
   }
 
