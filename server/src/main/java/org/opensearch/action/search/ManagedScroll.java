@@ -23,7 +23,6 @@ import org.opensearch.tasks.CancellableTask;
 import org.opensearch.tasks.Task;
 import org.opensearch.tasks.TaskManager;
 import org.opensearch.transport.TransportService;
-import org.opensearch.transport.client.ParentTaskAssigningClient;
 import org.opensearch.transport.client.node.NodeClient;
 
 import java.util.Objects;
@@ -50,17 +49,11 @@ public final class ManagedScroll {
     private final BiConsumer<ClearScrollRequest, ActionListener<ClearScrollResponse>> release;
 
     @Inject
-    public ManagedScroll(
-        NodeClient client,
-        TransportService transport,
-        TransportSearchScrollAction pages,
-        TransportClearScrollAction cleanup
-    ) {
-        this(
-            client,
-            (request, listener) -> dispatch(transport.getTaskManager(), SearchScrollAction.NAME, request, listener, pages::doExecute),
-            (request, listener) -> dispatch(transport.getTaskManager(), ClearScrollAction.NAME, request, listener, cleanup::doExecute)
-        );
+    public ManagedScroll(NodeClient client, TransportService transport, ScrollService scrollService) {
+        TaskManager tasks = transport.getTaskManager();
+        this.client = client;
+        this.nextPage = asTask(tasks, SearchScrollAction.NAME, scrollService::fetchPage);
+        this.release = asTask(tasks, ClearScrollAction.NAME, (task, request, listener) -> scrollService.clear(request, listener));
     }
 
     ManagedScroll(
@@ -78,6 +71,16 @@ public final class ManagedScroll {
         void run(Task task, R request, ActionListener<T> listener);
     }
 
+    private static <R extends ActionRequest, T> BiConsumer<R, ActionListener<T>> asTask(
+        TaskManager tasks,
+        String action,
+        Operation<R, T> operation
+    ) {
+        return (request, listener) -> dispatch(tasks, action, request, listener, operation);
+    }
+
+    // Managed pages and cleanup run as tasks without re-entering the coordinator action filters.
+    // Only dispatch requests built from this scan's own cursor here.
     private static <R extends ActionRequest, T> void dispatch(
         TaskManager tasks,
         String action,
@@ -118,13 +121,14 @@ public final class ManagedScroll {
         if (request.scroll() == null) {
             throw new IllegalArgumentException("A managed scroll requires a scroll keep-alive");
         }
-        Scan scan = new Scan(client, parent, request.scroll(), consumer, completion);
+        Scan scan = new Scan(parent, request.scroll(), consumer, completion);
         SearchRequest initial = new SearchRequest(request).allowPartialSearchResults(false);
-        scan.fetch(listener -> scan.client.search(initial, listener));
+        initial.setParentTask(scan.parentId);
+        scan.fetch(listener -> client.search(initial, listener));
     }
 
     private final class Scan {
-        private final ParentTaskAssigningClient client;
+        private final TaskId parentId;
         private final CancellableTask parent;
         private final Scroll scroll;
         private final Supplier<ThreadContext.StoredContext> context;
@@ -134,13 +138,12 @@ public final class ManagedScroll {
         private String scrollId;
 
         private Scan(
-            NodeClient client,
             CancellableTask parent,
             Scroll scroll,
             BiConsumer<SearchHits, ActionListener<Decision>> consumer,
             ActionListener<Void> completion
         ) {
-            this.client = new ParentTaskAssigningClient(client, new TaskId(client.getLocalNodeId(), parent.getId()));
+            this.parentId = new TaskId(client.getLocalNodeId(), parent.getId());
             this.parent = parent;
             this.scroll = scroll;
             this.context = client.threadPool().getThreadContext().newRestorableContext(false);
@@ -182,7 +185,7 @@ public final class ManagedScroll {
                 case STOP -> finish(null);
                 case CONTINUE -> fetch(listener -> {
                     SearchScrollRequest page = new SearchScrollRequest(scrollId).scroll(scroll);
-                    page.setParentTask(ManagedScroll.this.client.getLocalNodeId(), parent.getId());
+                    page.setParentTask(parentId);
                     nextPage.accept(page, listener);
                 });
             }

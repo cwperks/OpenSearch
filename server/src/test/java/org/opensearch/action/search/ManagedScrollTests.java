@@ -87,6 +87,15 @@ public class ManagedScrollTests extends OpenSearchTestCase {
         assertEquals(List.of("first"), cleared);
     }
 
+    public void testRejectsClearAllAsCursor() {
+        pool.getThreadContext().putHeader("caller", "alice");
+        RecordingClient client = new RecordingClient();
+        client.firstId = "_all";
+        service(client).scan(parent, request, (hits, next) -> fail("invalid cursor"), done);
+        expectThrows(IllegalStateException.class, () -> done.actionGet(5, TimeUnit.SECONDS));
+        assertTrue(cleared.isEmpty());
+    }
+
     public void testTimeoutClosesWithoutDeliveringPartialPage() {
         pool.getThreadContext().putHeader("caller", "alice");
         RecordingClient client = new RecordingClient();
@@ -104,6 +113,7 @@ public class ManagedScrollTests extends OpenSearchTestCase {
         private OpenSearchSecurityException denial;
         private boolean failCleanup;
         private boolean timeout;
+        private String firstId = "first";
 
         RecordingClient() {
             super(Settings.EMPTY, pool);
@@ -135,7 +145,7 @@ public class ManagedScrollTests extends OpenSearchTestCase {
             SearchResponse page = mock(SearchResponse.class);
             if (request instanceof SearchRequest initial) {
                 assertEquals(Boolean.FALSE, initial.allowPartialSearchResults());
-                when(page.getScrollId()).thenReturn("first");
+                when(page.getScrollId()).thenReturn(firstId);
                 when(page.isTimedOut()).thenReturn(timeout);
                 when(page.getHits()).thenReturn(new SearchHits(new SearchHit[] { new SearchHit(1) }, null, 1f));
             } else {
