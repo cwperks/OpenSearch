@@ -38,7 +38,6 @@ import org.opensearch.ratelimitting.admissioncontrol.enums.AdmissionControlActio
 import org.opensearch.tasks.Task;
 import org.opensearch.threadpool.ThreadPool;
 import org.opensearch.transport.TransportChannel;
-import org.opensearch.transport.TransportRequestHandler;
 import org.opensearch.transport.TransportService;
 
 /**
@@ -116,22 +115,12 @@ public abstract class HandledTransportAction<Request extends ActionRequest, Resp
             canTripCircuitBreaker,
             admissionControlActionType,
             requestReader,
-            new TransportHandler()
+            this::handleRequest
         );
-
     }
 
-    /**
-     * Inner transport handler
-     *
-     * @opensearch.internal
-     */
-    class TransportHandler implements TransportRequestHandler<Request> {
-        @Override
-        public final void messageReceived(final Request request, final TransportChannel channel, Task task) {
-            // We already got the task created on the network layer - no need to create it again on the transport layer
-            execute(task, request, new ChannelActionListener<>(channel, actionName, request));
-        }
+    private void handleRequest(Request request, TransportChannel channel, Task task) {
+        // The transport layer has already registered the task for this request.
+        execute(task, request, new ChannelActionListener<>(channel, actionName, request));
     }
-
 }
