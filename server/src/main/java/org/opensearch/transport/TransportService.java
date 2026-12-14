@@ -1223,18 +1223,7 @@ public class TransportService extends AbstractLifecycleComponent
         Writeable.Reader<Request> requestReader,
         TransportRequestHandler<Request> handler
     ) {
-        validateActionName(action);
-        handler = interceptor.interceptHandler(action, executor, false, handler);
-        RequestHandlerRegistry<Request> reg = new RequestHandlerRegistry<>(
-            action,
-            requestReader,
-            taskManager,
-            handler,
-            executor,
-            false,
-            true
-        );
-        transport.registerRequestHandler(reg);
+        registerRequestHandler(action, executor, false, true, null, requestReader, handler);
     }
 
     /**
@@ -1255,18 +1244,7 @@ public class TransportService extends AbstractLifecycleComponent
         Writeable.Reader<Request> requestReader,
         TransportRequestHandler<Request> handler
     ) {
-        validateActionName(action);
-        handler = interceptor.interceptHandler(action, executor, forceExecution, handler);
-        RequestHandlerRegistry<Request> reg = new RequestHandlerRegistry<>(
-            action,
-            requestReader,
-            taskManager,
-            handler,
-            executor,
-            forceExecution,
-            canTripCircuitBreaker
-        );
-        transport.registerRequestHandler(reg);
+        registerRequestHandler(action, executor, forceExecution, canTripCircuitBreaker, null, requestReader, handler);
     }
 
     /**
