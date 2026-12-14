@@ -78,6 +78,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -180,6 +181,35 @@ public class SearchAsYouTypeFieldMapperTests extends MapperTestCase {
         }
     }
 
+    public void testGeneratedFieldOwners() throws IOException {
+        String mapping = """
+            {
+              "properties": {
+                "details": {
+                  "properties": {
+                    "title": {
+                      "type": "search_as_you_type",
+                      "max_shingle_size": %d,
+                      "fields": {
+                        "raw": { "type": "keyword" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """;
+        for (int maxShingleSize = 2; maxShingleSize <= 4; maxShingleSize++) {
+            MapperService mapperService = createMapperService("_doc", String.format(Locale.ROOT, mapping, maxShingleSize));
+            assertNull(mapperService.fieldType("details.title").generatedFieldOwner());
+            assertNull(mapperService.fieldType("details.title.raw").generatedFieldOwner());
+            assertEquals("details.title", mapperService.fieldType("details.title._index_prefix").generatedFieldOwner());
+            for (int shingleSize = 2; shingleSize <= maxShingleSize; shingleSize++) {
+                assertEquals("details.title", mapperService.fieldType("details.title._" + shingleSize + "gram").generatedFieldOwner());
+            }
+        }
+    }
+
     public void testDefaultConfiguration() throws IOException {
         DocumentMapper defaultMapper = createDocumentMapper(fieldMapping(this::minimalMapping));
         SearchAsYouTypeFieldMapper rootMapper = getRootFieldMapper(defaultMapper, "field");
@@ -259,7 +289,7 @@ public class SearchAsYouTypeFieldMapperTests extends MapperTestCase {
     }
 
     public void testMultiFields() throws IOException {
-        for (int shingleSize = 2; shingleSize < 4; shingleSize++) {
+        for (int shingleSize = 2; shingleSize <= 4; shingleSize++) {
             assertMultiField(shingleSize);
         }
     }
@@ -280,7 +310,9 @@ public class SearchAsYouTypeFieldMapperTests extends MapperTestCase {
         assertThat(fieldType, instanceOf(PrefixFieldType.class));
         PrefixFieldType prefixFieldType = (PrefixFieldType) fieldType;
         assertEquals(path, prefixFieldType.parentField);
-        for (int i = 2; i < shingleSize; i++) {
+        assertEquals(path, prefixFieldType.generatedFieldOwner());
+        assertNull(mapperService.fieldType(path).generatedFieldOwner());
+        for (int i = 2; i <= shingleSize; i++) {
             String name = path + "._" + i + "gram";
             fields.add(name);
             fieldType = mapperService.fieldType(name);
@@ -288,6 +320,7 @@ public class SearchAsYouTypeFieldMapperTests extends MapperTestCase {
             ShingleFieldType ft = (ShingleFieldType) fieldType;
             assertEquals(i, ft.shingleSize);
             assertSame(prefixFieldType, ft.prefixFieldType);
+            assertEquals(path, ft.generatedFieldOwner());
         }
 
         ParsedDocument doc = mapperService.documentMapper().parse(source(b -> b.field("field", "new york city")));

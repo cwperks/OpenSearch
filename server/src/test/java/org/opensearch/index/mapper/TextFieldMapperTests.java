@@ -403,6 +403,49 @@ public class TextFieldMapperTests extends MapperTestCase {
         }
     }
 
+    public void testGeneratedFieldOwners() throws IOException {
+        MapperService mapperService = createMapperService("_doc", """
+            {
+              "properties": {
+                "details": {
+                  "properties": {
+                    "title": {
+                      "type": "text",
+                      "index_prefixes": {},
+                      "index_phrases": true,
+                      "copy_to": "copied",
+                      "fields": {
+                        "raw": { "type": "keyword" }
+                      }
+                    }
+                  }
+                },
+                "copied": { "type": "keyword" },
+                "ordinary": {
+                  "type": "text",
+                  "fields": {
+                    "_index_prefix": { "type": "keyword" }
+                  }
+                }
+              }
+            }
+            """);
+        assertEquals("details.title", mapperService.fieldType("details.title._index_prefix").generatedFieldOwner());
+        assertEquals("details.title", mapperService.fieldType("details.title._index_phrase").generatedFieldOwner());
+        assertNull(mapperService.fieldType("details.title").generatedFieldOwner());
+        assertNull(mapperService.fieldType("details.title.raw").generatedFieldOwner());
+        assertNull(mapperService.fieldType("copied").generatedFieldOwner());
+        assertNull(mapperService.fieldType("ordinary._index_prefix").generatedFieldOwner());
+
+        FilterFieldType wrapped = new FilterFieldType(mapperService.fieldType("details.title._index_prefix")) {
+            @Override
+            public String typeName() {
+                return delegate.typeName();
+            }
+        };
+        assertEquals("details.title", wrapped.generatedFieldOwner());
+    }
+
     public void testPositionIncrementGapOnIndexPrefixField() throws IOException {
         // test default position_increment_gap
         MapperService mapperService = createMapperService(
