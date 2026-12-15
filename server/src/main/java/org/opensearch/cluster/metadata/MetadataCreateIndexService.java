@@ -138,7 +138,6 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
-import java.util.stream.Stream;
 
 import static java.util.stream.Collectors.toList;
 import static org.opensearch.cluster.metadata.IndexMetadata.INDEX_NUMBER_OF_REPLICAS_SETTING;
@@ -446,58 +445,72 @@ public class MetadataCreateIndexService {
         final Index recoverFromIndex = request.recoverFrom();
         final IndexMetadata sourceMetadata = recoverFromIndex == null ? null : currentState.metadata().getIndexSafe(recoverFromIndex);
 
-        if (sourceMetadata != null) {
-            // If source metadata was provided, it means we're recovering from an existing index,
-            // in which case templates don't apply, so create the index from the source metadata
-            return applyCreateIndexRequestWithExistingMetadata(currentState, request, silent, sourceMetadata, metadataTransformer);
-        } else {
-            // The backing index may have a different name or prefix than the data stream name.
-            final String name = request.dataStreamName() != null ? request.dataStreamName() : request.index();
+        final IndexCreationInputs inputs = sourceMetadata == null
+            ? resolveTemplates(currentState, request)
+            : resolveFromSource(request, sourceMetadata);
+        final Settings indexSettings = aggregateIndexSettings(
+            currentState,
+            request,
+            inputs.templateSettings(),
+            sourceMetadata,
+            settings,
+            indexScopedSettings,
+            shardLimitValidator,
+            indexSettingProviders,
+            clusterService.getClusterSettings()
+        );
+        final int routingNumShards = getIndexNumberOfRoutingShards(indexSettings, sourceMetadata);
+        final IndexMetadata temporaryIndexMeta = buildAndValidateTemporaryIndexMetadata(
+            indexSettings,
+            request,
+            routingNumShards,
+            currentState
+        );
+        return applyCreateIndexWithTemporaryService(
+            currentState,
+            request,
+            silent,
+            sourceMetadata,
+            temporaryIndexMeta,
+            inputs,
+            metadataTransformer
+        );
+    }
 
-            // Do not apply any templates to system indices
-            if (systemIndices.isSystemIndex(name)) {
-                return applyCreateIndexRequestWithNoTemplates(currentState, request, silent, metadataTransformer);
-            }
+    private record IndexCreationInputs(Settings templateSettings, List<Map<String, Object>> mappings, Supplier<
+        List<Map<String, AliasMetadata>>> templateAliases, List<String> templateNames) {
+    }
 
-            // Hidden indices apply templates slightly differently (ignoring wildcard '*'
-            // templates), so we need to check to see if the request is creating a hidden index
-            // prior to resolving which templates it matches
-            final Boolean isHiddenFromRequest = IndexMetadata.INDEX_HIDDEN_SETTING.exists(request.settings())
-                ? IndexMetadata.INDEX_HIDDEN_SETTING.get(request.settings())
-                : null;
-
-            // Check to see if a v2 template matched
-            final String v2Template = MetadataIndexTemplateService.findV2Template(
-                currentState.metadata(),
-                name,
-                isHiddenFromRequest == null ? false : isHiddenFromRequest
-            );
-
-            if (v2Template != null) {
-                // If a v2 template was found, it takes precedence over all v1 templates, so create
-                // the index using that template and the request's specified settings
-                return applyCreateIndexRequestWithV2Template(currentState, request, silent, v2Template, metadataTransformer);
-            } else {
-                // A v2 template wasn't found, check the v1 templates, in the event no templates are
-                // found creation still works using the request's specified index settings
-                final List<IndexTemplateMetadata> v1Templates = MetadataIndexTemplateService.findV1Templates(
-                    currentState.metadata(),
-                    request.index(),
-                    isHiddenFromRequest
-                );
-
-                if (v1Templates.size() > 1) {
-                    DEPRECATION_LOGGER.deprecate(
-                        "index_template_multiple_match",
-                        "index [{}] matches multiple legacy templates [{}], composable templates will only match a single template",
-                        request.index(),
-                        v1Templates.stream().map(IndexTemplateMetadata::name).sorted().collect(Collectors.joining(", "))
-                    );
-                }
-
-                return applyCreateIndexRequestWithV1Templates(currentState, request, silent, v1Templates, metadataTransformer);
-            }
+    private IndexCreationInputs resolveTemplates(ClusterState currentState, CreateIndexClusterStateUpdateRequest request) throws Exception {
+        // A backing index can have a different name from its data stream.
+        final String name = request.dataStreamName() != null ? request.dataStreamName() : request.index();
+        if (systemIndices.isSystemIndex(name)) {
+            return resolveV1Templates(request, List.of());
         }
+
+        // Legacy templates distinguish an unspecified hidden setting from an explicit false.
+        final Boolean hidden = IndexMetadata.INDEX_HIDDEN_SETTING.exists(request.settings())
+            ? IndexMetadata.INDEX_HIDDEN_SETTING.get(request.settings())
+            : null;
+        final String v2Template = MetadataIndexTemplateService.findV2Template(currentState.metadata(), name, Boolean.TRUE.equals(hidden));
+        if (v2Template != null) {
+            return resolveV2Template(currentState, request, v2Template);
+        }
+
+        final List<IndexTemplateMetadata> v1Templates = MetadataIndexTemplateService.findV1Templates(
+            currentState.metadata(),
+            request.index(),
+            hidden
+        );
+        if (v1Templates.size() > 1) {
+            DEPRECATION_LOGGER.deprecate(
+                "index_template_multiple_match",
+                "index [{}] matches multiple legacy templates [{}], composable templates will only match a single template",
+                request.index(),
+                v1Templates.stream().map(IndexTemplateMetadata::name).sorted().collect(Collectors.joining(", "))
+            );
+        }
+        return resolveV1Templates(request, v1Templates);
     }
 
     public ClusterState applyCreateIndexRequest(ClusterState currentState, CreateIndexClusterStateUpdateRequest request, boolean silent)
@@ -507,16 +520,14 @@ public class MetadataCreateIndexService {
 
     /**
      * Given the state and a request as well as the metadata necessary to build a new index,
-     * validate the configuration with an actual index service as return a new cluster state with
+     * validate the configuration with an actual index service and return a new cluster state with
      * the index added (and rerouted)
      * @param currentState the current state to base the new state off of
      * @param request the create index request
      * @param silent a boolean for whether logging should be at a lower or higher level
      * @param sourceMetadata when recovering from an existing index, metadata that should be copied to the new index
      * @param temporaryIndexMeta metadata for the new index built from templates, source metadata, and request settings
-     * @param mappings a list of all mapping definitions to apply, in order
-     * @param aliasSupplier a function that takes the real {@link IndexService} and returns a list of {@link AliasMetadata} aliases
-     * @param templatesApplied a list of the names of the templates applied, for logging
+     * @param inputs mappings and template information for the new index
      * @param metadataTransformer if provided, a function that may alter cluster metadata in the same cluster state update that
      *                            creates the index
      * @return a new cluster state with the index added
@@ -527,17 +538,14 @@ public class MetadataCreateIndexService {
         final boolean silent,
         final IndexMetadata sourceMetadata,
         final IndexMetadata temporaryIndexMeta,
-        final List<Map<String, Object>> mappings,
-        final BiFunction<IndexService, Map<String, AliasMetadata>, List<AliasMetadata>> aliasSupplier,
-        final List<String> templatesApplied,
+        final IndexCreationInputs inputs,
         final BiConsumer<Metadata.Builder, IndexMetadata> metadataTransformer
     ) throws Exception {
         // create the index here (on the master) to validate it can be created, as well as adding the mapping
         return indicesService.<ClusterState, Exception>withTempIndexService(temporaryIndexMeta, indexService -> {
             Settings.Builder tmpSettingsBuilder = Settings.builder().put(temporaryIndexMeta.getSettings());
 
-            List<Map<String, Object>> updatedMappings = new ArrayList<>();
-            updatedMappings.addAll(mappings);
+            List<Map<String, Object>> updatedMappings = new ArrayList<>(inputs.mappings());
 
             Template contextTemplate = applyContext(request, currentState, updatedMappings, tmpSettingsBuilder);
 
@@ -548,9 +556,20 @@ public class MetadataCreateIndexService {
                 throw e;
             }
 
-            final List<AliasMetadata> aliases = aliasSupplier.apply(
-                indexService,
-                Optional.ofNullable(contextTemplate).map(Template::aliases).orElse(Map.of())
+            // Validate alias filters against the installed mappings. Resizes use only request aliases.
+            final List<Map<String, AliasMetadata>> templateAliases = new ArrayList<>();
+            if (sourceMetadata == null) {
+                templateAliases.add(Optional.ofNullable(contextTemplate).map(Template::aliases).orElse(Map.of()));
+                templateAliases.addAll(inputs.templateAliases().get());
+            }
+            final List<AliasMetadata> aliases = resolveAndValidateAliases(
+                request.index(),
+                request.aliases(),
+                templateAliases,
+                currentState.metadata(),
+                aliasValidator,
+                xContentRegistry,
+                indexService.newQueryShardContext(0, null, () -> 0L, null)
             );
 
             final IndexMetadata indexMetadata;
@@ -576,7 +595,7 @@ public class MetadataCreateIndexService {
                 "[{}] creating index, cause [{}], templates {}, shards [{}]/[{}]",
                 request.index(),
                 request.cause(),
-                templatesApplied,
+                inputs.templateNames(),
                 indexMetadata.getNumberOfShards(),
                 indexMetadata.getNumberOfReplicas()
             );
@@ -760,28 +779,12 @@ public class MetadataCreateIndexService {
         tmpImdBuilder.putCustom(IndexMetadata.REMOTE_STORE_CUSTOM_KEY, remoteCustomData);
     }
 
-    private ClusterState applyCreateIndexRequestWithNoTemplates(
-        final ClusterState currentState,
+    private IndexCreationInputs resolveV1Templates(
         final CreateIndexClusterStateUpdateRequest request,
-        final boolean silent,
-        final BiConsumer<Metadata.Builder, IndexMetadata> metadataTransformer
+        final List<IndexTemplateMetadata> templates
     ) throws Exception {
-        // Using applyCreateIndexRequestWithV1Templates with empty list instead of applyCreateIndexRequestWithV2Template
-        // with null template as applyCreateIndexRequestWithV2Template has assertions when template is null
-        return applyCreateIndexRequestWithV1Templates(currentState, request, silent, Collections.emptyList(), metadataTransformer);
-    }
-
-    private ClusterState applyCreateIndexRequestWithV1Templates(
-        final ClusterState currentState,
-        final CreateIndexClusterStateUpdateRequest request,
-        final boolean silent,
-        final List<IndexTemplateMetadata> templates,
-        final BiConsumer<Metadata.Builder, IndexMetadata> metadataTransformer
-    ) throws Exception {
-        logger.debug(
-            "applying create index request using legacy templates {}",
-            templates.stream().map(IndexTemplateMetadata::name).collect(Collectors.toList())
-        );
+        final List<String> templateNames = templates.stream().map(IndexTemplateMetadata::name).toList();
+        logger.debug("applying create index request using legacy templates {}", templateNames);
 
         final Map<String, Object> mappings = Collections.unmodifiableMap(
             parseV1Mappings(
@@ -790,49 +793,18 @@ public class MetadataCreateIndexService {
                 xContentRegistry
             )
         );
-        final Settings aggregatedIndexSettings = aggregateIndexSettings(
-            currentState,
-            request,
+        return new IndexCreationInputs(
             MetadataIndexTemplateService.resolveSettings(templates),
-            null,
-            settings,
-            indexScopedSettings,
-            shardLimitValidator,
-            indexSettingProviders,
-            clusterService.getClusterSettings()
-        );
-        int routingNumShards = getIndexNumberOfRoutingShards(aggregatedIndexSettings, null);
-        IndexMetadata tmpImd = buildAndValidateTemporaryIndexMetadata(aggregatedIndexSettings, request, routingNumShards, currentState);
-
-        return applyCreateIndexWithTemporaryService(
-            currentState,
-            request,
-            silent,
-            null,
-            tmpImd,
             Collections.singletonList(mappings),
-            (indexService, contextAlias) -> resolveAndValidateAliases(
-                request.index(),
-                request.aliases(),
-                Stream.concat(Stream.of(contextAlias), MetadataIndexTemplateService.resolveAliases(templates).stream()).collect(toList()),
-                currentState.metadata(),
-                aliasValidator,
-                // the context is only used for validation so it's fine to pass fake values for the
-                // shard id and the current timestamp
-                xContentRegistry,
-                indexService.newQueryShardContext(0, null, () -> 0L, null)
-            ),
-            templates.stream().map(IndexTemplateMetadata::getName).collect(toList()),
-            metadataTransformer
+            () -> MetadataIndexTemplateService.resolveAliases(templates),
+            templateNames
         );
     }
 
-    private ClusterState applyCreateIndexRequestWithV2Template(
+    private IndexCreationInputs resolveV2Template(
         final ClusterState currentState,
         final CreateIndexClusterStateUpdateRequest request,
-        final boolean silent,
-        final String templateName,
-        final BiConsumer<Metadata.Builder, IndexMetadata> metadataTransformer
+        final String templateName
     ) throws Exception {
         logger.debug("applying create index request using composable template [{}]", templateName);
 
@@ -855,43 +827,11 @@ public class MetadataCreateIndexService {
             xContentRegistry,
             request.index()
         );
-        final Settings aggregatedIndexSettings = aggregateIndexSettings(
-            currentState,
-            request,
+        return new IndexCreationInputs(
             MetadataIndexTemplateService.resolveSettings(currentState.metadata(), templateName),
-            null,
-            settings,
-            indexScopedSettings,
-            shardLimitValidator,
-            indexSettingProviders,
-            clusterService.getClusterSettings()
-        );
-        int routingNumShards = getIndexNumberOfRoutingShards(aggregatedIndexSettings, null);
-        IndexMetadata tmpImd = buildAndValidateTemporaryIndexMetadata(aggregatedIndexSettings, request, routingNumShards, currentState);
-
-        return applyCreateIndexWithTemporaryService(
-            currentState,
-            request,
-            silent,
-            null,
-            tmpImd,
             mappings,
-            (indexService, contextAlias) -> resolveAndValidateAliases(
-                request.index(),
-                request.aliases(),
-                Stream.concat(
-                    Stream.of(contextAlias),
-                    MetadataIndexTemplateService.resolveAliases(currentState.metadata(), templateName).stream()
-                ).collect(toList()),
-                currentState.metadata(),
-                aliasValidator,
-                // the context is only used for validation so it's fine to pass fake values for the
-                // shard id and the current timestamp
-                xContentRegistry,
-                indexService.newQueryShardContext(0, null, () -> 0L, null)
-            ),
-            Collections.singletonList(templateName),
-            metadataTransformer
+            () -> MetadataIndexTemplateService.resolveAliases(currentState.metadata(), templateName),
+            List.of(templateName)
         );
     }
 
@@ -927,13 +867,8 @@ public class MetadataCreateIndexService {
         return result;
     }
 
-    private ClusterState applyCreateIndexRequestWithExistingMetadata(
-        final ClusterState currentState,
-        final CreateIndexClusterStateUpdateRequest request,
-        final boolean silent,
-        final IndexMetadata sourceMetadata,
-        final BiConsumer<Metadata.Builder, IndexMetadata> metadataTransformer
-    ) throws Exception {
+    private IndexCreationInputs resolveFromSource(final CreateIndexClusterStateUpdateRequest request, final IndexMetadata sourceMetadata)
+        throws Exception {
         logger.info("applying create index request using existing index [{}] metadata", sourceMetadata.getIndex().getName());
 
         final Map<String, Object> mappings = MapperService.parseMapping(xContentRegistry, request.mappings());
@@ -943,41 +878,7 @@ public class MetadataCreateIndexService {
             );
         }
 
-        final Settings aggregatedIndexSettings = aggregateIndexSettings(
-            currentState,
-            request,
-            Settings.EMPTY,
-            sourceMetadata,
-            settings,
-            indexScopedSettings,
-            shardLimitValidator,
-            indexSettingProviders,
-            clusterService.getClusterSettings()
-        );
-        final int routingNumShards = getIndexNumberOfRoutingShards(aggregatedIndexSettings, sourceMetadata);
-        IndexMetadata tmpImd = buildAndValidateTemporaryIndexMetadata(aggregatedIndexSettings, request, routingNumShards, currentState);
-
-        return applyCreateIndexWithTemporaryService(
-            currentState,
-            request,
-            silent,
-            sourceMetadata,
-            tmpImd,
-            Collections.singletonList(mappings),
-            (indexService, contextTemplate) -> resolveAndValidateAliases(
-                request.index(),
-                request.aliases(),
-                Collections.emptyList(),
-                currentState.metadata(),
-                aliasValidator,
-                xContentRegistry,
-                // the context is only used for validation so it's fine to pass fake values for the
-                // shard id and the current timestamp
-                indexService.newQueryShardContext(0, null, () -> 0L, null)
-            ),
-            List.of(),
-            metadataTransformer
-        );
+        return new IndexCreationInputs(Settings.EMPTY, List.of(mappings), List::of, List.of());
     }
 
     /**
