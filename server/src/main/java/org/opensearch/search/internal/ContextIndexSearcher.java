@@ -689,6 +689,20 @@ public class ContextIndexSearcher extends IndexSearcher implements Releasable {
     }
 
     /**
+     * Declare the Lucene filter while converting the request to a query, before DFS or query weights
+     * read statistics. The caller must also enforce the filter in the query it returns.
+     */
+    void visibleSubsetFilter(Query filter) {
+        if (searchContext == null) {
+            throw new IllegalStateException("Scoped statistics require a search context");
+        }
+        searchContext.visibleSubsetFilter(Objects.requireNonNull(filter));
+        if (searchContext.restrictsStatistics() == false) {
+            throw new IllegalStateException("Search context did not accept the visible subset");
+        }
+    }
+
+    /**
      * Whether this searcher has already served term or collection statistics, scoped or not, for this request.
      *
      * @return {@code true} once a weight has read statistics through this searcher

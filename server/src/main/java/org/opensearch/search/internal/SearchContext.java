@@ -366,19 +366,8 @@ public abstract class SearchContext implements Releasable {
     public abstract Query aliasFilter();
 
     /**
-     * Whether BM25 collection/term statistics should be computed over only the documents that match the
-     * {@link #aliasFilter()} (the "visible" subset) instead of the whole shard.
-     * <p>
-     * This backs the {@code filtered_stats} scoring mode of an alias: relevance ranking
-     * runs as if the shard contained only the visible documents, so a term that appears exclusively in
-     * filtered-out documents does not contribute its document frequency to the BM25 IDF of visible documents.
-     * It is distinct from
-     * the {@code no_stats} mode (which suppresses scoring entirely by wrapping the query in a
-     * {@link org.apache.lucene.search.ConstantScoreQuery}).
-     * <p>
-     * Defaults to {@code false} (whole-shard statistics, today's behavior). When {@code true},
-     * {@link ContextIndexSearcher} computes statistics restricted to the {@link #aliasFilter()} bitset. This is
-     * only meaningful when {@link #aliasFilter()} is non-null.
+     * Whether to compute term and collection statistics over {@link #filteredStatisticsFilter()}.
+     * A plugin can supply the subset even when the search targets a concrete index.
      */
     public boolean useFilteredStatistics() {
         return false;
