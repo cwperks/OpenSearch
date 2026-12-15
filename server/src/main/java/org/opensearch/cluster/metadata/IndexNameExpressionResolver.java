@@ -94,16 +94,11 @@ public class IndexNameExpressionResolver {
     private final ThreadContext threadContext;
 
     public IndexNameExpressionResolver(ThreadContext threadContext) {
-        expressionResolvers = new ArrayList<>();
-        expressionResolvers.add(dateMathExpressionResolver);
-        expressionResolvers.add(wildcardExpressionResolver);
-        this.threadContext = Objects.requireNonNull(threadContext, "Thread Context must not be null");
+        this(threadContext, List.of());
     }
 
     public IndexNameExpressionResolver(ThreadContext threadContext, List<ExpressionResolver> resolvers) {
-        // Set custom resolvers to the top of the list to ensure to WildcardExpressionResolver is triggered at the end,
-        // otherwise it will throw exception in case it cannot resolve any keywords which are expected to be handled
-        // by custom resolvers.
+        // Custom resolvers must handle their keywords before wildcard resolution validates literal names.
         customResolvers.addAll(resolvers);
         expressionResolvers = new ArrayList<>(customResolvers);
         expressionResolvers.add(dateMathExpressionResolver);
@@ -116,19 +111,20 @@ public class IndexNameExpressionResolver {
         return new ArrayList<>(this.expressionResolvers);
     }
 
+    private Context.Builder contextBuilder(ClusterState state, IndicesOptions options) {
+        return Context.builder(state, options).allowSystemIndices(isSystemIndexAccessAllowed());
+    }
+
+    private Context.Builder contextBuilder(ClusterState state, IndicesRequest request) {
+        return contextBuilder(state, request.indicesOptions()).includeDataStreams(request.includeDataStreams());
+    }
+
     /**
      * Same as {@link #concreteIndexNames(ClusterState, IndicesOptions, String...)}, but the index expressions and options
      * are encapsulated in the specified request.
      */
     public String[] concreteIndexNames(ClusterState state, IndicesRequest request) {
-        Context context = new Context(
-            state,
-            request.indicesOptions(),
-            false,
-            false,
-            request.includeDataStreams(),
-            isSystemIndexAccessAllowed()
-        );
+        Context context = contextBuilder(state, request).build();
         return concreteIndexNames(context, request.indices());
     }
 
@@ -136,7 +132,10 @@ public class IndexNameExpressionResolver {
      * Same as {@link #concreteIndexNames(ClusterState, IndicesRequest)}, but access to system indices is always allowed.
      */
     public String[] concreteIndexNamesWithSystemIndexAccess(ClusterState state, IndicesRequest request) {
-        Context context = new Context(state, request.indicesOptions(), false, false, request.includeDataStreams(), true);
+        Context context = Context.builder(state, request.indicesOptions())
+            .includeDataStreams(request.includeDataStreams())
+            .allowSystemIndices(true)
+            .build();
         return concreteIndexNames(context, request.indices());
     }
 
@@ -145,14 +144,7 @@ public class IndexNameExpressionResolver {
      * are encapsulated in the specified request and resolves data streams.
      */
     public ResolvedIndices.Local.Concrete concreteResolvedIndices(ClusterState state, IndicesRequest request) {
-        Context context = new Context(
-            state,
-            request.indicesOptions(),
-            false,
-            false,
-            request.includeDataStreams(),
-            isSystemIndexAccessAllowed()
-        );
+        Context context = contextBuilder(state, request).build();
         return concreteResolvedIndices(context, request.indices());
     }
 
@@ -178,23 +170,27 @@ public class IndexNameExpressionResolver {
      * indices options in the context don't allow such a case.
      */
     public String[] concreteIndexNames(ClusterState state, IndicesOptions options, String... indexExpressions) {
-        Context context = new Context(state, options, isSystemIndexAccessAllowed());
+        Context context = contextBuilder(state, options).build();
         return concreteIndexNames(context, indexExpressions);
     }
 
     public String[] concreteIndexNames(ClusterState state, IndicesOptions options, boolean includeDataStreams, String... indexExpressions) {
-        Context context = new Context(state, options, false, false, includeDataStreams, isSystemIndexAccessAllowed());
+        Context context = contextBuilder(state, options).includeDataStreams(includeDataStreams).build();
         return concreteIndexNames(context, indexExpressions);
     }
 
     public String[] concreteIndexNames(ClusterState state, IndicesOptions options, IndicesRequest request) {
-        Context context = new Context(state, options, false, false, request.includeDataStreams(), isSystemIndexAccessAllowed());
+        Context context = contextBuilder(state, options).includeDataStreams(request.includeDataStreams()).build();
         return concreteIndexNames(context, request.indices());
     }
 
     public List<String> dataStreamNames(ClusterState state, IndicesOptions options, String... indexExpressions) {
-        // Allow system index access - they'll be filtered out below as there's no such thing (yet) as system data streams
-        Context context = new Context(state, options, false, false, true, true, true);
+        // System indices are filtered out below when selecting only data streams.
+        Context context = Context.builder(state, options)
+            .includeDataStreams(true)
+            .preserveDataStreams(true)
+            .allowSystemIndices(true)
+            .build();
         if (indexExpressions == null || indexExpressions.length == 0) {
             indexExpressions = new String[] { "*" };
         }
@@ -241,7 +237,7 @@ public class IndexNameExpressionResolver {
         boolean includeDataStreams,
         String... indexExpressions
     ) {
-        Context context = new Context(state, options, false, false, includeDataStreams, isSystemIndexAccessAllowed());
+        Context context = contextBuilder(state, options).includeDataStreams(includeDataStreams).build();
         return concreteResolvedIndices(context, indexExpressions);
     }
 
@@ -279,16 +275,7 @@ public class IndexNameExpressionResolver {
      * resolution errors.
      */
     public ResolvedIndices.Local.Concrete concreteResolvedIndices(ClusterState state, IndicesRequest request, long startTime) {
-        Context context = new Context(
-            state,
-            request.indicesOptions(),
-            startTime,
-            false,
-            false,
-            request.includeDataStreams(),
-            false,
-            isSystemIndexAccessAllowed()
-        );
+        Context context = contextBuilder(state, request).startTime(startTime).build();
         return concreteResolvedIndices(context, request.indices());
     }
 
@@ -576,7 +563,7 @@ public class IndexNameExpressionResolver {
             options.ignoreThrottled()
         );
 
-        Context context = new Context(state, combinedOptions, false, true, includeDataStreams, isSystemIndexAccessAllowed());
+        Context context = contextBuilder(state, combinedOptions).resolveToWriteIndex(true).includeDataStreams(includeDataStreams).build();
         Index[] indices = concreteIndices(context, index);
         if (allowNoIndices && indices.length == 0) {
             return null;
@@ -594,7 +581,7 @@ public class IndexNameExpressionResolver {
      *         If the data stream, index or alias contains date math then that is resolved too.
      */
     public boolean hasIndexAbstraction(String indexAbstraction, ClusterState state) {
-        Context context = new Context(state, IndicesOptions.lenientExpandOpen(), false, false, true, isSystemIndexAccessAllowed());
+        Context context = contextBuilder(state, IndicesOptions.lenientExpandOpen()).includeDataStreams(true).build();
         String resolvedAliasOrIndex = dateMathExpressionResolver.resolveExpression(indexAbstraction, context);
         return state.metadata().getIndicesLookup().containsKey(resolvedAliasOrIndex);
     }
@@ -612,7 +599,7 @@ public class IndexNameExpressionResolver {
      * Resolve an array of expressions to the set of indices and aliases that these expressions match.
      */
     public Set<String> resolveExpressions(ClusterState state, String... expressions) {
-        Context context = new Context(state, IndicesOptions.lenientExpandOpen(), true, false, true, isSystemIndexAccessAllowed());
+        Context context = contextBuilder(state, IndicesOptions.lenientExpandOpen()).preserveAliases(true).includeDataStreams(true).build();
         List<String> resolvedExpressions = Arrays.asList(expressions);
         for (ExpressionResolver expressionResolver : expressionResolvers) {
             resolvedExpressions = expressionResolver.resolve(context, resolvedExpressions);
@@ -710,7 +697,7 @@ public class IndexNameExpressionResolver {
      */
     public Map<String, Set<String>> resolveSearchRouting(ClusterState state, @Nullable String routing, String... expressions) {
         List<String> resolvedExpressions = expressions != null ? Arrays.asList(expressions) : Collections.emptyList();
-        Context context = new Context(state, IndicesOptions.lenientExpandOpen(), false, false, true, isSystemIndexAccessAllowed());
+        Context context = contextBuilder(state, IndicesOptions.lenientExpandOpen()).includeDataStreams(true).build();
         for (ExpressionResolver expressionResolver : expressionResolvers) {
             resolvedExpressions = expressionResolver.resolve(context, resolvedExpressions);
         }
@@ -892,6 +879,69 @@ public class IndexNameExpressionResolver {
         private final boolean isSystemIndexAccessAllowed;
         private final List<RuntimeException> resolutionErrors = new ArrayList<>();
 
+        private static Builder builder(ClusterState state, IndicesOptions options) {
+            return new Builder(state, options);
+        }
+
+        private static final class Builder {
+            private final ClusterState state;
+            private final IndicesOptions options;
+            private long startTime = System.currentTimeMillis();
+            private boolean preserveAliases;
+            private boolean resolveToWriteIndex;
+            private boolean includeDataStreams;
+            private boolean preserveDataStreams;
+            private boolean allowSystemIndices;
+
+            private Builder(ClusterState state, IndicesOptions options) {
+                this.state = state;
+                this.options = options;
+            }
+
+            private Builder startTime(long startTime) {
+                this.startTime = startTime;
+                return this;
+            }
+
+            private Builder preserveAliases(boolean preserveAliases) {
+                this.preserveAliases = preserveAliases;
+                return this;
+            }
+
+            private Builder resolveToWriteIndex(boolean resolveToWriteIndex) {
+                this.resolveToWriteIndex = resolveToWriteIndex;
+                return this;
+            }
+
+            private Builder includeDataStreams(boolean includeDataStreams) {
+                this.includeDataStreams = includeDataStreams;
+                return this;
+            }
+
+            private Builder preserveDataStreams(boolean preserveDataStreams) {
+                this.preserveDataStreams = preserveDataStreams;
+                return this;
+            }
+
+            private Builder allowSystemIndices(boolean allowSystemIndices) {
+                this.allowSystemIndices = allowSystemIndices;
+                return this;
+            }
+
+            private Context build() {
+                return new Context(
+                    state,
+                    options,
+                    startTime,
+                    preserveAliases,
+                    resolveToWriteIndex,
+                    includeDataStreams,
+                    preserveDataStreams,
+                    allowSystemIndices
+                );
+            }
+        }
+
         public Context(ClusterState state, IndicesOptions options, boolean isSystemIndexAccessAllowed) {
             this(state, options, System.currentTimeMillis(), isSystemIndexAccessAllowed);
         }
@@ -904,16 +954,7 @@ public class IndexNameExpressionResolver {
             boolean includeDataStreams,
             boolean isSystemIndexAccessAllowed
         ) {
-            this(
-                state,
-                options,
-                System.currentTimeMillis(),
-                preserveAliases,
-                resolveToWriteIndex,
-                includeDataStreams,
-                false,
-                isSystemIndexAccessAllowed
-            );
+            this(state, options, preserveAliases, resolveToWriteIndex, includeDataStreams, false, isSystemIndexAccessAllowed);
         }
 
         Context(
