@@ -333,24 +333,16 @@ public class IndexNameExpressionResolver {
         }
 
         if (expressions.isEmpty()) {
-            if (!options.allowNoIndices()) {
-                IndexNotFoundException infe;
-                if (indexExpressions.length == 1) {
-                    if (indexExpressions[0].equals(Metadata.ALL)) {
-                        infe = new IndexNotFoundException("no indices exist", (String) null);
-                    } else {
-                        infe = new IndexNotFoundException((String) null);
-                    }
-                } else {
-                    infe = new IndexNotFoundException((String) null);
-                }
-                infe.setResources("index_expression", indexExpressions);
-                return ResolvedIndices.Local.Concrete.empty()
-                    .withResolutionErrors(context.getResolutionErrors())
-                    .withResolutionErrors(infe);
-            } else {
-                return ResolvedIndices.Local.Concrete.empty().withResolutionErrors(context.getResolutionErrors());
+            ResolvedIndices.Local.Concrete empty = ResolvedIndices.Local.Concrete.empty()
+                .withResolutionErrors(context.getResolutionErrors());
+            if (options.allowNoIndices()) {
+                return empty;
             }
+            IndexNotFoundException error = indexExpressions.length == 1 && Metadata.ALL.equals(indexExpressions[0])
+                ? new IndexNotFoundException("no indices exist", (String) null)
+                : new IndexNotFoundException((String) null);
+            error.setResources("index_expression", indexExpressions);
+            return empty.withResolutionErrors(error);
         }
 
         boolean excludedDataStreams = false;
@@ -361,80 +353,34 @@ public class IndexNameExpressionResolver {
             IndexAbstraction indexAbstraction = metadata.getIndicesLookup().get(expression);
             if (indexAbstraction == null) {
                 if (failNoIndices) {
-                    IndexNotFoundException infe;
-                    if (expression.equals(Metadata.ALL)) {
-                        infe = new IndexNotFoundException("no indices exist", expression);
-                    } else {
-                        infe = new IndexNotFoundException(expression);
-                    }
-                    infe.setResources("index_expression", expression);
-                    context.addResolutionError(infe);
+                    IndexNotFoundException error = expression.equals(Metadata.ALL)
+                        ? new IndexNotFoundException("no indices exist", expression)
+                        : new IndexNotFoundException(expression);
+                    error.setResources("index_expression", expression);
+                    context.addResolutionError(error);
                 }
                 acceptedExpressions.add(expression);
                 continue;
-            } else if (indexAbstraction.getType() == IndexAbstraction.Type.ALIAS && context.getOptions().ignoreAliases()) {
+            }
+
+            IndexAbstraction.Type type = indexAbstraction.getType();
+            if (type == IndexAbstraction.Type.ALIAS && options.ignoreAliases()) {
                 if (failNoIndices) {
                     context.addResolutionError(aliasesNotSupportedException(expression));
                 }
                 continue;
-            } else if (indexAbstraction.getType() == IndexAbstraction.Type.DATA_STREAM && context.includeDataStreams() == false) {
+            }
+            if (type == IndexAbstraction.Type.DATA_STREAM && context.includeDataStreams() == false) {
                 excludedDataStreams = true;
                 continue;
             }
 
             acceptedExpressions.add(expression);
 
-            if (indexAbstraction.getType() == IndexAbstraction.Type.ALIAS && context.isResolveToWriteIndex()) {
-                IndexMetadata writeIndex = indexAbstraction.getWriteIndex();
-                if (writeIndex == null) {
-                    context.addResolutionError(
-                        new IllegalArgumentException(
-                            "no write index is defined for alias ["
-                                + indexAbstraction.getName()
-                                + "]."
-                                + " The write index may be explicitly disabled using is_write_index=false or the alias points to multiple"
-                                + " indices without one being designated as a write index"
-                        )
-                    );
-                } else {
-                    if (addIndex(writeIndex, context)) {
-                        concreteIndices.add(writeIndex.getIndex());
-                    }
-                }
-            } else if (indexAbstraction.getType() == IndexAbstraction.Type.DATA_STREAM && context.isResolveToWriteIndex()) {
-                IndexMetadata writeIndex = indexAbstraction.getWriteIndex();
-                if (addIndex(writeIndex, context)) {
-                    concreteIndices.add(writeIndex.getIndex());
-                }
+            if (context.isResolveToWriteIndex() && (type == IndexAbstraction.Type.ALIAS || type == IndexAbstraction.Type.DATA_STREAM)) {
+                collectWriteIndex(context, indexAbstraction, concreteIndices);
             } else {
-                if (indexAbstraction.getIndices().size() > 1 && !options.allowAliasesToMultipleIndices()) {
-                    String[] indexNames = new String[indexAbstraction.getIndices().size()];
-                    int i = 0;
-                    for (IndexMetadata indexMetadata : indexAbstraction.getIndices()) {
-                        indexNames[i++] = indexMetadata.getIndex().getName();
-                    }
-                    context.addResolutionError(
-                        new IllegalArgumentException(
-                            indexAbstraction.getType().getDisplayName()
-                                + " ["
-                                + expression
-                                + "] has more than one index associated with it "
-                                + Arrays.toString(indexNames)
-                                + ", can't execute a single index op"
-                        )
-                    );
-                    continue;
-                }
-
-                for (IndexMetadata index : indexAbstraction.getIndices()) {
-                    try {
-                        if (shouldTrackConcreteIndex(context, options, index)) {
-                            concreteIndices.add(index.getIndex());
-                        }
-                    } catch (IndexClosedException e) {
-                        context.addResolutionError(e);
-                    }
-                }
+                collectConcreteIndices(context, expression, indexAbstraction, concreteIndices);
             }
         }
 
@@ -449,6 +395,56 @@ public class IndexNameExpressionResolver {
         }
         checkSystemIndexAccess(context, metadata, concreteIndices, indexExpressions);
         return ResolvedIndices.Local.Concrete.of(concreteIndices, acceptedExpressions).withResolutionErrors(context.getResolutionErrors());
+    }
+
+    private static void collectWriteIndex(Context context, IndexAbstraction abstraction, Set<Index> concreteIndices) {
+        IndexMetadata writeIndex = abstraction.getWriteIndex();
+        if (writeIndex == null) {
+            context.addResolutionError(
+                new IllegalArgumentException(
+                    "no write index is defined for alias ["
+                        + abstraction.getName()
+                        + "]. The write index may be explicitly disabled using is_write_index=false or the alias points to multiple"
+                        + " indices without one being designated as a write index"
+                )
+            );
+        } else if (passesThrottledIndexFilter(writeIndex, context.getOptions())) {
+            concreteIndices.add(writeIndex.getIndex());
+        }
+    }
+
+    private static void collectConcreteIndices(
+        Context context,
+        String expression,
+        IndexAbstraction abstraction,
+        Set<Index> concreteIndices
+    ) {
+        IndicesOptions options = context.getOptions();
+        List<IndexMetadata> indices = abstraction.getIndices();
+        if (indices.size() > 1 && options.allowAliasesToMultipleIndices() == false) {
+            List<String> indexNames = indices.stream().map(index -> index.getIndex().getName()).toList();
+            context.addResolutionError(
+                new IllegalArgumentException(
+                    abstraction.getType().getDisplayName()
+                        + " ["
+                        + expression
+                        + "] has more than one index associated with it "
+                        + indexNames
+                        + ", can't execute a single index op"
+                )
+            );
+            return;
+        }
+
+        for (IndexMetadata index : indices) {
+            try {
+                if (shouldIncludeIndex(index, options)) {
+                    concreteIndices.add(index.getIndex());
+                }
+            } catch (IndexClosedException e) {
+                context.addResolutionError(e);
+            }
+        }
     }
 
     private void checkSystemIndexAccess(Context context, Metadata metadata, Set<Index> concreteIndices, String[] originalPatterns) {
@@ -472,33 +468,28 @@ public class IndexNameExpressionResolver {
         }
     }
 
-    private static boolean shouldTrackConcreteIndex(Context context, IndicesOptions options, IndexMetadata index) {
+    private static boolean shouldIncludeIndex(IndexMetadata index, IndicesOptions options) {
         if (index.getState() == IndexMetadata.State.CLOSE) {
-            if (options.forbidClosedIndices() && options.ignoreUnavailable() == false) {
-                if (options.expandWildcardsClosed() == true && options.getExpandWildcards().size() == 1) {
+            if (options.forbidClosedIndices()) {
+                if (options.ignoreUnavailable()) {
+                    return false;
+                }
+                if (options.expandWildcardsClosed() && options.getExpandWildcards().size() == 1) {
                     throw new IllegalArgumentException(
                         "To expand [" + index.getState() + "] wildcard, please set forbid_closed_indices to `false`"
                     );
-                } else {
-                    throw new IndexClosedException(index.getIndex());
                 }
-            } else {
-                return options.forbidClosedIndices() == false && addIndex(index, context);
+                throw new IndexClosedException(index.getIndex());
             }
-        } else if (index.getState() == IndexMetadata.State.OPEN) {
-            return addIndex(index, context);
-        } else {
+        } else if (index.getState() != IndexMetadata.State.OPEN) {
             throw new IllegalStateException("index state [" + index.getState() + "] not supported");
         }
+        return passesThrottledIndexFilter(index, options);
     }
 
-    private static boolean addIndex(IndexMetadata metadata, Context context) {
-        // This used to check the `index.search.throttled` setting, but we eventually decided that it was
-        // trappy to hide throttled indices by default. In order to avoid breaking backward compatibility,
-        // we changed it to look at the `index.frozen` setting instead, since frozen indices were the only
-        // type of index to use the `search_throttled` threadpool at that time.
-        // NOTE: The Setting object was defined in an external plugin prior to OpenSearch fork.
-        return (context.options.ignoreThrottled() && metadata.getSettings().getAsBoolean("index.frozen", false)) == false;
+    private static boolean passesThrottledIndexFilter(IndexMetadata metadata, IndicesOptions options) {
+        // For backward compatibility, ignoreThrottled excludes only legacy frozen indices, not all throttled indices.
+        return (options.ignoreThrottled() && metadata.getSettings().getAsBoolean("index.frozen", false)) == false;
     }
 
     private static IllegalArgumentException aliasesNotSupportedException(String expression) {
