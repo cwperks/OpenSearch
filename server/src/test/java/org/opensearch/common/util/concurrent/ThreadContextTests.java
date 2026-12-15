@@ -186,6 +186,25 @@ public class ThreadContextTests extends OpenSearchTestCase {
         assertEquals(1, threadContext.getResponseHeaders().get("baz").size());
     }
 
+    public void testNewContextWithClearedRequestHeaders() {
+        ThreadContext context = new ThreadContext(Settings.builder().put("request.headers.default", "default-value").build());
+        context.putHeader("dispatch", "parent");
+        context.putHeader("keep", "request-value");
+        context.putTransient("keep", "transient-value");
+        context.putPersistent("keep", "persistent-value");
+        try (ThreadContext.StoredContext ignored = context.newStoredContext(true, false, List.of(), List.of("dispatch", "default"))) {
+            assertNull(context.getHeader("dispatch"));
+            assertEquals("default-value", context.getHeader("default"));
+            assertEquals("request-value", context.getHeader("keep"));
+            assertEquals("transient-value", context.getTransient("keep"));
+            assertEquals("persistent-value", context.getPersistent("keep"));
+            context.putHeader("dispatch", "child");
+            context.addResponseHeader("warning", "child-warning");
+        }
+        assertEquals("parent", context.getHeader("dispatch"));
+        assertEquals(List.of("child-warning"), context.getResponseHeaders().get("warning"));
+    }
+
     public void testStashContextWithPreservedTransients() {
         ThreadContext threadContext = new ThreadContext(Settings.EMPTY);
         threadContext.putTransient("foo", "bar");
