@@ -40,6 +40,7 @@ import org.opensearch.common.Priority;
 import org.opensearch.test.OpenSearchIntegTestCase;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
@@ -144,7 +145,10 @@ public class AliasResolveRoutingIT extends OpenSearchIntegTestCase {
         assertThat(indexNameExpressionResolver.resolveSearchRouting(state, null, "alias"), nullValue());
         assertThat(indexNameExpressionResolver.resolveSearchRouting(state, "0,1", "alias"), equalTo(newMap("test1", newSet("0", "1"))));
         assertThat(indexNameExpressionResolver.resolveSearchRouting(state, null, "alias10"), equalTo(newMap("test1", newSet("0"))));
-        assertThat(indexNameExpressionResolver.resolveSearchRouting(state, null, "alias10"), equalTo(newMap("test1", newSet("0"))));
+        for (String[] aliases : List.of(new String[] { "alias", "alias10" }, new String[] { "alias10", "alias" })) {
+            assertThat(indexNameExpressionResolver.resolveSearchRouting(state, null, aliases), nullValue());
+            assertThat(indexNameExpressionResolver.resolveSearchRouting(state, "1", aliases), equalTo(newMap("test1", newSet("1"))));
+        }
         assertThat(indexNameExpressionResolver.resolveSearchRouting(state, "0", "alias10"), equalTo(newMap("test1", newSet("0"))));
         assertThat(indexNameExpressionResolver.resolveSearchRouting(state, "1", "alias10"), nullValue());
         assertThat(

@@ -703,10 +703,11 @@ public class IndexNameExpressionResolver {
     }
 
     /**
-     * Resolves the search routing if in the expression aliases are used. If expressions point to concrete indices
-     * or aliases with no routing defined the specified routing is used.
+     * Combines alias routing values for each index, then limits them to the routing values in the request.
+     * If the request names an index directly or through an alias without routing, only the request routing
+     * applies to that index, regardless of expression order.
      *
-     * @return routing values grouped by concrete index
+     * @return routing values grouped by concrete index, or {@code null} if no routing applies
      */
     public Map<String, Set<String>> resolveSearchRouting(ClusterState state, @Nullable String routing, String... expressions) {
         List<String> resolvedExpressions = expressions != null ? Arrays.asList(expressions) : Collections.emptyList();
@@ -718,86 +719,54 @@ public class IndexNameExpressionResolver {
             throw context.resolutionErrors.getFirst();
         }
 
-        // TODO: it appears that this can never be true?
         if (isAllIndices(resolvedExpressions)) {
             return resolveSearchRoutingAllIndices(state.metadata(), routing);
         }
 
-        Map<String, Set<String>> routings = null;
-        Set<String> paramRouting = null;
-        // List of indices that don't require any routing
-        Set<String> norouting = new HashSet<>();
-        if (routing != null) {
-            paramRouting = Sets.newHashSet(Strings.splitStringByCommaToArray(routing));
-        }
+        Set<String> requestRouting = routing == null ? null : Sets.newHashSet(Strings.splitStringByCommaToArray(routing));
+        Set<String> indicesWithoutAliasRouting = new HashSet<>();
+        Map<String, Set<String>> routings = requestRouting == null ? null : new HashMap<>();
 
         for (String expression : resolvedExpressions) {
-            IndexAbstraction indexAbstraction = state.metadata().getIndicesLookup().get(expression);
-            if (indexAbstraction != null && indexAbstraction.getType() == IndexAbstraction.Type.ALIAS) {
-                IndexAbstraction.Alias alias = (IndexAbstraction.Alias) indexAbstraction;
+            if (state.metadata().getIndicesLookup().get(expression) instanceof IndexAbstraction.Alias alias) {
                 for (Tuple<String, AliasMetadata> item : alias.getConcreteIndexAndAliasMetadatas()) {
                     String concreteIndex = item.v1();
-                    AliasMetadata aliasMetadata = item.v2();
-                    if (!norouting.contains(concreteIndex)) {
-                        if (!aliasMetadata.searchRoutingValues().isEmpty()) {
-                            // Routing alias
-                            if (routings == null) {
-                                routings = new HashMap<>();
-                            }
-                            Set<String> r = routings.get(concreteIndex);
-                            if (r == null) {
-                                r = new HashSet<>();
-                                routings.put(concreteIndex, r);
-                            }
-                            r.addAll(aliasMetadata.searchRoutingValues());
-                            if (paramRouting != null) {
-                                r.retainAll(paramRouting);
-                            }
-                            if (r.isEmpty()) {
-                                routings.remove(concreteIndex);
-                            }
-                        } else {
-                            // Non-routing alias
-                            if (!norouting.contains(concreteIndex)) {
-                                norouting.add(concreteIndex);
-                                if (paramRouting != null) {
-                                    Set<String> r = new HashSet<>(paramRouting);
-                                    if (routings == null) {
-                                        routings = new HashMap<>();
-                                    }
-                                    routings.put(concreteIndex, r);
-                                } else {
-                                    if (routings != null) {
-                                        routings.remove(concreteIndex);
-                                    }
-                                }
-                            }
+                    if (indicesWithoutAliasRouting.contains(concreteIndex)) {
+                        continue;
+                    }
+                    Set<String> aliasRouting = item.v2().searchRoutingValues();
+                    if (aliasRouting.isEmpty()) {
+                        indicesWithoutAliasRouting.add(concreteIndex);
+                        continue;
+                    }
+                    if (routings == null) {
+                        routings = new HashMap<>();
+                    }
+                    Set<String> values = routings.computeIfAbsent(concreteIndex, ignored -> new HashSet<>());
+                    values.addAll(aliasRouting);
+                    if (requestRouting != null) {
+                        values.retainAll(requestRouting);
+                        if (values.isEmpty()) {
+                            routings.remove(concreteIndex);
                         }
                     }
                 }
             } else {
-                // Index
-                if (!norouting.contains(expression)) {
-                    norouting.add(expression);
-                    if (paramRouting != null) {
-                        Set<String> r = new HashSet<>(paramRouting);
-                        if (routings == null) {
-                            routings = new HashMap<>();
-                        }
-                        routings.put(expression, r);
-                    } else {
-                        if (routings != null) {
-                            routings.remove(expression);
-                        }
-                    }
-                }
+                indicesWithoutAliasRouting.add(expression);
             }
-
         }
-        if (routings == null || routings.isEmpty()) {
+
+        if (routings == null) {
             return null;
         }
-        return routings;
+        if (requestRouting != null) {
+            for (String index : indicesWithoutAliasRouting) {
+                routings.put(index, new HashSet<>(requestRouting));
+            }
+        } else {
+            routings.keySet().removeAll(indicesWithoutAliasRouting);
+        }
+        return routings.isEmpty() ? null : routings;
     }
 
     /**
