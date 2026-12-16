@@ -32,13 +32,11 @@
 
 package org.opensearch.ingest;
 
-import org.opensearch.Version;
 import org.opensearch.cluster.AbstractDiffable;
 import org.opensearch.cluster.Diff;
+import org.opensearch.cluster.metadata.PipelineConfigurationCodec;
 import org.opensearch.common.annotation.PublicApi;
 import org.opensearch.common.xcontent.XContentHelper;
-import org.opensearch.common.xcontent.XContentType;
-import org.opensearch.core.ParseField;
 import org.opensearch.core.common.Strings;
 import org.opensearch.core.common.bytes.BytesReference;
 import org.opensearch.core.common.io.stream.StreamInput;
@@ -46,7 +44,6 @@ import org.opensearch.core.common.io.stream.StreamOutput;
 import org.opensearch.core.xcontent.ContextParser;
 import org.opensearch.core.xcontent.MediaType;
 import org.opensearch.core.xcontent.MediaTypeRegistry;
-import org.opensearch.core.xcontent.ObjectParser;
 import org.opensearch.core.xcontent.ToXContentObject;
 import org.opensearch.core.xcontent.XContentBuilder;
 
@@ -62,48 +59,12 @@ import java.util.Objects;
 @PublicApi(since = "1.0.0")
 public final class PipelineConfiguration extends AbstractDiffable<PipelineConfiguration> implements ToXContentObject {
 
-    private static final ObjectParser<Builder, Void> PARSER = new ObjectParser<>("pipeline_config", true, Builder::new);
-    static {
-        PARSER.declareString(Builder::setId, new ParseField("id"));
-        PARSER.declareField((parser, builder, aVoid) -> {
-            XContentBuilder contentBuilder = XContentBuilder.builder(parser.contentType().xContent());
-            contentBuilder.generator().copyCurrentStructure(parser);
-            builder.setConfig(BytesReference.bytes(contentBuilder), contentBuilder.contentType());
-        }, new ParseField("config"), ObjectParser.ValueType.OBJECT);
-
-    }
-
     public static ContextParser<Void, PipelineConfiguration> getParser() {
-        return (parser, context) -> PARSER.apply(parser, null).build();
-    }
-
-    private static class Builder {
-
-        private String id;
-        private BytesReference config;
-        private MediaType mediaType;
-
-        void setId(String id) {
-            this.id = id;
-        }
-
-        void setConfig(BytesReference config, MediaType mediaType) {
-            if (mediaType instanceof XContentType == false) {
-                throw new IllegalArgumentException("PipelineConfiguration does not support media type [" + mediaType.getClass() + "]");
-            }
-            this.config = config;
-            this.mediaType = mediaType;
-        }
-
-        PipelineConfiguration build() {
-            return new PipelineConfiguration(id, config, mediaType);
-        }
+        return PipelineConfigurationCodec.parser(PipelineConfiguration::new);
     }
 
     private final String id;
-    // Store config as bytes reference, because the config is only used when the pipeline store reads the cluster state
-    // and the way the map of maps config is read requires a deep copy (it removes instead of gets entries to check for unused options)
-    // also the get pipeline api just directly returns this to the caller
+    // Pipeline processors consume entries from the map, so each caller needs a fresh copy.
     private final BytesReference config;
     private final MediaType mediaType;
 
@@ -133,19 +94,11 @@ public final class PipelineConfiguration extends AbstractDiffable<PipelineConfig
 
     @Override
     public XContentBuilder toXContent(XContentBuilder builder, Params params) throws IOException {
-        builder.startObject();
-        builder.field("id", id);
-        builder.field("config", getConfigAsMap());
-        builder.endObject();
-        return builder;
+        return PipelineConfigurationCodec.toXContent(builder, id, getConfigAsMap());
     }
 
     public static PipelineConfiguration readFrom(StreamInput in) throws IOException {
-        return new PipelineConfiguration(
-            in.readString(),
-            in.readBytesReference(),
-            in.getVersion().onOrAfter(Version.V_2_10_0) ? in.readMediaType() : in.readEnum(XContentType.class)
-        );
+        return PipelineConfigurationCodec.readFrom(in, PipelineConfiguration::new);
     }
 
     public static Diff<PipelineConfiguration> readDiffFrom(StreamInput in) throws IOException {
@@ -159,13 +112,7 @@ public final class PipelineConfiguration extends AbstractDiffable<PipelineConfig
 
     @Override
     public void writeTo(StreamOutput out) throws IOException {
-        out.writeString(id);
-        out.writeBytesReference(config);
-        if (out.getVersion().onOrAfter(Version.V_2_10_0)) {
-            mediaType.writeTo(out);
-        } else {
-            out.writeEnum((XContentType) mediaType);
-        }
+        PipelineConfigurationCodec.writeTo(out, id, config, mediaType);
     }
 
     @Override

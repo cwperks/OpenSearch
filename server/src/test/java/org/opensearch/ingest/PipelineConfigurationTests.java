@@ -32,6 +32,7 @@
 
 package org.opensearch.ingest;
 
+import org.opensearch.Version;
 import org.opensearch.common.io.stream.BytesStreamOutput;
 import org.opensearch.common.xcontent.XContentHelper;
 import org.opensearch.common.xcontent.XContentType;
@@ -52,6 +53,35 @@ import java.nio.charset.StandardCharsets;
 import java.util.function.Predicate;
 
 public class PipelineConfigurationTests extends AbstractXContentTestCase<PipelineConfiguration> {
+
+    public void testIngestAndSearchPipelineFormats() throws IOException {
+        PipelineConfiguration ingest = new PipelineConfiguration(
+            "p",
+            new BytesArray("{\"description\":\"example\"}"),
+            MediaTypeRegistry.JSON
+        );
+        org.opensearch.search.pipeline.PipelineConfiguration search;
+        try (XContentParser parser = createParser(MediaTypeRegistry.JSON.xContent(), ingest.toString())) {
+            search = org.opensearch.search.pipeline.PipelineConfiguration.getParser().parse(parser, null);
+        }
+        assertNotEquals(ingest, search);
+        assertEquals(ingest.getId(), search.getId());
+        assertEquals(ingest.getConfigAsMap(), search.getConfigAsMap());
+
+        for (Version version : new Version[] { Version.V_2_9_0, Version.V_2_10_0, Version.CURRENT }) {
+            try (BytesStreamOutput out = new BytesStreamOutput()) {
+                out.setVersion(version);
+                ingest.writeTo(out);
+                search.writeTo(out);
+                try (StreamInput in = out.bytes().streamInput()) {
+                    in.setVersion(version);
+                    assertEquals(search, org.opensearch.search.pipeline.PipelineConfiguration.readFrom(in));
+                    assertEquals(ingest, PipelineConfiguration.readFrom(in));
+                    assertEquals(0, in.available());
+                }
+            }
+        }
+    }
 
     public void testSerialization() throws IOException {
         PipelineConfiguration configuration = new PipelineConfiguration(
