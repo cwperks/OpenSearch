@@ -959,8 +959,11 @@ public class IngestService implements ClusterStateApplier, ReportingService<Inge
         }
     }
 
+    private record BatchKey(String index, List<IngestPipelineInfo> pipelines) {
+    }
+
     /**
-     * IndexRequests are grouped by unique (index + pipeline_ids) before batching.
+     * IndexRequests are grouped by index and ordered pipeline IDs and types before batching.
      * Only IndexRequests in the same group could be batched. It's to ensure batched documents always
      * flow through the same pipeline together.
      *
@@ -974,29 +977,18 @@ public class IngestService implements ClusterStateApplier, ReportingService<Inge
      * These are defined by system ingest processors implemented by plugins.
      */
     static List<List<IndexRequestWrapper>> prepareBatches(int batchSize, List<IndexRequestWrapper> indexRequestWrappers) {
-        final Map<Integer, List<IndexRequestWrapper>> indexRequestsPerIndexAndPipelines = new HashMap<>();
-        for (IndexRequestWrapper indexRequestWrapper : indexRequestWrappers) {
-            // IndexRequests are grouped by their index + pipeline ids + pipeline type
-            List<String> indexAndPipelineIds = new ArrayList<>();
-            String index = indexRequestWrapper.getIndexRequest().index();
-            List<String> pipelineInfo = indexRequestWrapper.getIngestPipelineInfoList()
-                .stream()
-                .map((IngestPipelineInfo::toString))
-                .toList();
-            indexAndPipelineIds.add(index);
-            indexAndPipelineIds.addAll(pipelineInfo);
-            int hashCode = indexAndPipelineIds.hashCode();
-            indexRequestsPerIndexAndPipelines.putIfAbsent(hashCode, new ArrayList<>());
-            indexRequestsPerIndexAndPipelines.get(hashCode).add(indexRequestWrapper);
+        final Map<BatchKey, List<IndexRequestWrapper>> groups = new HashMap<>();
+        for (IndexRequestWrapper wrapper : indexRequestWrappers) {
+            // Pipeline lists are complete before grouping and remain unchanged for the lifetime of this map.
+            BatchKey key = new BatchKey(wrapper.getIndexRequest().index(), wrapper.getIngestPipelineInfoList());
+            groups.computeIfAbsent(key, ignored -> new ArrayList<>()).add(wrapper);
         }
         List<List<IndexRequestWrapper>> batchedIndexRequests = new ArrayList<>();
-        for (Map.Entry<Integer, List<IndexRequestWrapper>> indexRequestsPerKey : indexRequestsPerIndexAndPipelines.entrySet()) {
-            for (int i = 0; i < indexRequestsPerKey.getValue().size(); i += Math.min(indexRequestsPerKey.getValue().size(), batchSize)) {
-                batchedIndexRequests.add(
-                    new ArrayList<>(
-                        indexRequestsPerKey.getValue().subList(i, i + Math.min(batchSize, indexRequestsPerKey.getValue().size() - i))
-                    )
-                );
+        for (List<IndexRequestWrapper> group : groups.values()) {
+            for (int start = 0; start < group.size();) {
+                int end = start + Math.min(batchSize, group.size() - start);
+                batchedIndexRequests.add(new ArrayList<>(group.subList(start, end)));
+                start = end;
             }
         }
         return batchedIndexRequests;
