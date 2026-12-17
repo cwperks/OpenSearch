@@ -17,6 +17,7 @@ import org.apache.lucene.index.FilterDirectoryReader;
 import org.apache.lucene.index.FilterLeafReader;
 import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.LeafReader;
+import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.index.NoMergePolicy;
 import org.apache.lucene.index.Term;
 import org.apache.lucene.search.IndexSearcher;
@@ -38,7 +39,9 @@ import java.util.Map;
 
 public class LiveDocsBucketScopeTests extends AggregatorTestCase {
     // Two documents per segment. Only the first is in scope.
-    private static final class View extends FilterDirectoryReader implements LiveDocsBucketScope {
+    private static class View extends FilterDirectoryReader implements LiveDocsBucketScope {
+        private int requests;
+
         View(DirectoryReader reader) throws IOException {
             super(reader, new SubReaderWrapper() {
                 @Override
@@ -71,6 +74,12 @@ public class LiveDocsBucketScopeTests extends AggregatorTestCase {
         }
 
         @Override
+        public Bits bucketDocs(LeafReaderContext leaf) {
+            requests++;
+            return leaf.reader().getLiveDocs();
+        }
+
+        @Override
         public CacheHelper getReaderCacheHelper() {
             return in.getReaderCacheHelper();
         }
@@ -90,6 +99,24 @@ public class LiveDocsBucketScopeTests extends AggregatorTestCase {
                 new SortedNumericDocValuesField("number", n)
             )
         );
+    }
+
+    public void testMissingScopeDoesNotFallBackToAllDocs() throws IOException {
+        try (Directory dir = newDirectory()) {
+            try (IndexWriter writer = new IndexWriter(dir, newIndexWriterConfig())) {
+                add(writer, "red", 10);
+                add(writer, "blue", 20);
+            }
+            try (View reader = new View(DirectoryReader.open(dir)) {
+                @Override
+                public Bits bucketDocs(LeafReaderContext leaf) {
+                    return null;
+                }
+            }) {
+                assertTrue(LiveDocsBucketScope.applies(reader));
+                expectThrows(NullPointerException.class, () -> LiveDocsBucketScope.candidates(reader, reader.leaves().get(0)));
+            }
+        }
     }
 
     public void testKeywords() throws IOException {
@@ -167,6 +194,9 @@ public class LiveDocsBucketScopeTests extends AggregatorTestCase {
                 Map<String, Long> counts = new HashMap<>();
                 result.getBuckets().forEach(bucket -> counts.put(bucket.getKeyAsString(), bucket.getDocCount()));
                 assertEquals(expected, counts);
+                if (reader instanceof View view) {
+                    assertEquals(expected.containsValue(0L) ? reader.leaves().size() : 0, view.requests);
+                }
             }
         }
     }

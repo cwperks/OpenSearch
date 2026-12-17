@@ -14,27 +14,48 @@ import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.util.Bits;
 import org.opensearch.common.annotation.ExperimentalApi;
 
+import java.io.IOException;
+import java.util.Objects;
+
 /**
- * Opt in when the reader's live documents define the population for zero-count terms buckets.
+ * Supplies the documents eligible to contribute keys to zero-count terms buckets.
  * A query can match a subset of that population. This does not filter query results.
  *
  * @opensearch.experimental
  */
 @ExperimentalApi
 public interface LiveDocsBucketScope {
+    /**
+     * Called only when a collector needs to enumerate empty buckets. Return a non-null bitset
+     * covering the leaf, excluding deleted documents. Multiple collectors may request the same leaf.
+     */
+    Bits bucketDocs(LeafReaderContext leaf) throws IOException;
+
     /** Preserve ordinary enumeration, including deleted terms, unless a reader opts in. */
-    static Bits candidates(IndexReader reader, LeafReaderContext leaf) {
-        return applies(reader) ? leaf.reader().getLiveDocs() : null;
+    static Bits candidates(IndexReader reader, LeafReaderContext leaf) throws IOException {
+        LiveDocsBucketScope scope = find(reader);
+        if (scope == null) {
+            return null;
+        }
+        Bits docs = Objects.requireNonNull(scope.bucketDocs(leaf), "Missing bucket scope");
+        if (docs.length() != leaf.reader().maxDoc()) {
+            throw new IllegalStateException("Bucket scope does not match leaf size");
+        }
+        return docs;
     }
 
-    /** Whether zero-count terms should be discovered from live documents. */
+    /** Whether the reader scopes zero-count terms. Checking this never evaluates the scope. */
     static boolean applies(IndexReader reader) {
+        return find(reader) != null;
+    }
+
+    private static LiveDocsBucketScope find(IndexReader reader) {
         while (reader instanceof FilterDirectoryReader wrapper) {
-            if (wrapper instanceof LiveDocsBucketScope) {
-                return true;
+            if (wrapper instanceof LiveDocsBucketScope scope) {
+                return scope;
             }
             reader = wrapper.getDelegate();
         }
-        return false;
+        return null;
     }
 }
