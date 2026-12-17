@@ -123,7 +123,11 @@ public class TermsAggregatorFactory extends ValuesSourceAggregatorFactory implem
                     execution = ExecutionMode.fromString(executionHint);
                 }
                 // In some cases, using ordinals is just not supported: override it
-                if (valuesSource instanceof ValuesSource.Bytes.WithOrdinals == false) {
+                // The shard-wide ordinal dictionary also contains keys with no live documents.
+                // For scoped zero-count buckets use the existing document-based enumeration.
+                boolean scopedZeros = bucketCountThresholds.getMinDocCount() == 0
+                    && LiveDocsBucketScope.applies(context.searcher().getIndexReader());
+                if (scopedZeros || valuesSource instanceof ValuesSource.Bytes.WithOrdinals == false) {
                     execution = ExecutionMode.MAP;
                 }
                 if (execution == null) {
