@@ -31,6 +31,23 @@ public class IngestPipelineInfo {
     }
 
     @Override
+    public boolean equals(Object obj) {
+        if (this == obj) {
+            return true;
+        }
+        if (obj == null || getClass() != obj.getClass()) {
+            return false;
+        }
+        IngestPipelineInfo other = (IngestPipelineInfo) obj;
+        return type == other.type && pipelineId.equals(other.pipelineId);
+    }
+
+    @Override
+    public int hashCode() {
+        return 31 * pipelineId.hashCode() + type.hashCode();
+    }
+
+    @Override
     public String toString() {
         return pipelineId + ":" + type.name();
     }

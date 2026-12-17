@@ -2591,10 +2591,34 @@ public class IngestServiceTests extends OpenSearchSingleNodeTestCase {
             Collections.singletonList(new IngestPipelineInfo("p1", IngestPipelineType.DEFAULT))
         );
         List<List<IndexRequestWrapper>> batches = IngestService.prepareBatches(2, Arrays.asList(wrapper1, wrapper2, wrapper3, wrapper4));
-        assertEquals(2, batches.size());
-        for (int i = 0; i < 2; ++i) {
-            assertEquals(2, batches.get(i).size());
-        }
+        assertEquals(List.of(List.of(wrapper1, wrapper2), List.of(wrapper3, wrapper4)), batches);
+    }
+
+    public void testPrepareBatchesSeparatesHashCollisions() {
+        // "an" and "c0" have the same String hash code.
+        IngestPipelineInfo pipeline = new IngestPipelineInfo("an", IngestPipelineType.DEFAULT);
+        IndexRequestWrapper first = createIndexRequestWrapper("an", List.of(pipeline));
+        IndexRequestWrapper otherIndex = createIndexRequestWrapper("c0", List.of(pipeline));
+        IndexRequestWrapper otherPipeline = createIndexRequestWrapper(
+            "an",
+            List.of(new IngestPipelineInfo("c0", IngestPipelineType.DEFAULT))
+        );
+        IndexRequestWrapper last = createIndexRequestWrapper("an", List.of(new IngestPipelineInfo("an", IngestPipelineType.DEFAULT)));
+
+        List<List<IndexRequestWrapper>> batches = IngestService.prepareBatches(4, List.of(first, otherIndex, otherPipeline, last));
+        assertEquals(Set.of(List.of(first, last), List.of(otherIndex), List.of(otherPipeline)), Set.copyOf(batches));
+    }
+
+    public void testPrepareBatchesRespectsPipelineOrderAndType() {
+        IngestPipelineInfo first = new IngestPipelineInfo("p1", IngestPipelineType.DEFAULT);
+        IngestPipelineInfo second = new IngestPipelineInfo("p2", IngestPipelineType.FINAL);
+        IndexRequestWrapper ordered = createIndexRequestWrapper("index", List.of(first, second));
+        IndexRequestWrapper reversed = createIndexRequestWrapper("index", List.of(second, first));
+        IndexRequestWrapper differentType = createIndexRequestWrapper(
+            "index",
+            List.of(first, new IngestPipelineInfo("p2", IngestPipelineType.SYSTEM_FINAL))
+        );
+        assertEquals(3, IngestService.prepareBatches(3, List.of(ordered, reversed, differentType)).size());
     }
 
     public void testPrepareBatches_different_index_pipeline() {
