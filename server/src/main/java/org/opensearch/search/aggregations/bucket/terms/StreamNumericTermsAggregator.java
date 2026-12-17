@@ -400,7 +400,11 @@ public class StreamNumericTermsAggregator extends TermsAggregator {
             // we need to fill-in the blanks
             for (LeafReaderContext ctx : context.searcher().getTopReaderContext().leaves()) {
                 SortedNumericDocValues values = getValues(ctx);
+                var liveDocs = LiveDocsBucketScope.candidates(context.searcher().getIndexReader(), ctx);
                 for (int docId = 0; docId < ctx.reader().maxDoc(); ++docId) {
+                    if (liveDocs != null && liveDocs.get(docId) == false) {
+                        continue;
+                    }
                     if (values.advanceExact(docId)) {
                         int valueCount = values.docValueCount();
                         for (int v = 0; v < valueCount; ++v) {

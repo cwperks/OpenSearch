@@ -594,7 +594,11 @@ public class MultiTermsAggregator extends DeferableBucketAggregator implements S
             for (LeafReaderContext ctx : context.searcher().getTopReaderContext().leaves()) {
                 // brute force
                 MultiTermsValuesSourceCollector collector = multiTermsValue.getValues(ctx, bucketOrds, null, null);
+                var liveDocs = LiveDocsBucketScope.candidates(context.searcher().getIndexReader(), ctx);
                 for (int docId = 0; docId < ctx.reader().maxDoc(); ++docId) {
+                    if (liveDocs != null && liveDocs.get(docId) == false) {
+                        continue;
+                    }
                     collector.apply(docId, owningBucketOrd);
                 }
             }
@@ -613,7 +617,11 @@ public class MultiTermsAggregator extends DeferableBucketAggregator implements S
         for (int i = 0; i < numFields; i++) {
             ordinalSetsScratch[i] = new long[1];
         }
+        var liveDocs = LiveDocsBucketScope.candidates(context.searcher().getIndexReader(), ctx);
         for (int docId = 0; docId < ctx.reader().maxDoc(); ++docId) {
+            if (liveDocs != null && liveDocs.get(docId) == false) {
+                continue;
+            }
             boolean skip = false;
             for (int i = 0; i < numFields; i++) {
                 if (false == globalOrds[i].advanceExact(docId)) {
