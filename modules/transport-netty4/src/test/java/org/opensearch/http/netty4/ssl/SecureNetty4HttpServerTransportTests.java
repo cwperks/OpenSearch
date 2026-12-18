@@ -373,13 +373,15 @@ public class SecureNetty4HttpServerTransportTests extends OpenSearchTestCase {
         assertThat(causeReference.get(), instanceOf(TooLongFrameException.class));
     }
 
-    public void testLargeCompressedResponse() throws InterruptedException {
+    public void testLargeRequestAndCompressedResponse() throws InterruptedException {
         final Settings settings = createSettings();
+        final String requestBody = randomAlphaOfLength(128 * 1024);
         final String responseString = randomAlphaOfLength(4 * 1024 * 1024);
         final String url = "/thing";
         final HttpServerTransport.Dispatcher dispatcher = dispatcherBuilderWithDefaults().withDispatchRequest(
             (request, channel, threadContext) -> {
                 if (url.equals(request.uri())) {
+                    assertThat(request.content().utf8ToString(), equalTo(requestBody));
                     channel.sendResponse(new BytesRestResponse(OK, responseString));
                 } else {
                     logger.error("--> Unexpected successful uri [{}]", request.uri());
@@ -405,7 +407,13 @@ public class SecureNetty4HttpServerTransportTests extends OpenSearchTestCase {
             final TransportAddress remoteAddress = randomFrom(transport.boundAddress().boundAddresses());
 
             try (Netty4HttpClient client = Netty4HttpClient.https()) {
-                DefaultFullHttpRequest request = new DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, url);
+                DefaultFullHttpRequest request = new DefaultFullHttpRequest(
+                    HttpVersion.HTTP_1_1,
+                    HttpMethod.POST,
+                    url,
+                    Unpooled.copiedBuffer(requestBody, StandardCharsets.UTF_8)
+                );
+                HttpUtil.setContentLength(request, request.content().readableBytes());
                 request.headers().add(HttpHeaderNames.ACCEPT_ENCODING, randomFrom("deflate", "gzip"));
                 final FullHttpResponse response = client.send(remoteAddress.address(), request);
                 try {
