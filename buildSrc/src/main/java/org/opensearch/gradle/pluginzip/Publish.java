@@ -7,12 +7,12 @@
  */
 package org.opensearch.gradle.pluginzip;
 
+import org.opensearch.gradle.MavenPublicationPlugin;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
 import org.gradle.api.Task;
 import org.gradle.api.publish.PublishingExtension;
 import org.gradle.api.publish.maven.MavenPublication;
-import org.gradle.api.publish.maven.plugins.MavenPublishPlugin;
 
 import java.nio.file.Path;
 import java.util.Set;
@@ -58,8 +58,7 @@ public class Publish implements Plugin<Project> {
 
     @Override
     public void apply(Project project) {
-        project.getPluginManager().apply("com.netflix.nebula.maven-nebula-publish");
-        project.getPluginManager().apply(MavenPublishPlugin.class);
+        project.getPluginManager().apply(MavenPublicationPlugin.class);
         project.afterEvaluate(evaluatedProject -> {
             if (isZipPublicationPresent(project)) {
                 addLocalMavenRepo(project);

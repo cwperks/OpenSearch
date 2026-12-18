@@ -72,22 +72,7 @@ public class PublishTests extends GradleUnitTestCase {
         Project project = ProjectBuilder.builder().build();
         project.getPluginManager().apply(Publish.class);
 
-        // WARNING: =====================================================================
-        // All the following tests will work only before the gradle project is evaluated.
-        // There are some methods that will cause the project to be evaluated, such as:
-        // project.getTasksByName()
-        // After the project is evaluated there are more tasks found in the project, like
-        // the [assemble, build, ...] and other standard tasks.
-        // This can potentially break in future gradle versions (?)
-        // ===============================================================================
-
-        assertEquals(
-            "The Publish plugin is applied which adds total of five tasks from Nebula and MavenPublishing plugins.",
-            5,
-            project.getTasks().size()
-        );
-
-        // Tasks applied from "com.netflix.nebula.maven-base-publish"
+        // Preserve the public task names used by downstream builds.
         assertTrue(
             project.getTasks()
                 .findByName("generateMetadataFileForNebulaPublication") instanceof org.gradle.api.publish.tasks.GenerateModuleMetadata
@@ -108,9 +93,6 @@ public class PublishTests extends GradleUnitTestCase {
         // And we miss the pluginzip publication task (because no publishing was defined for it)
         assertNull(project.getTasks().findByName(ZIP_PUBLISH_TASK));
 
-        // We have the following publishing plugins
-        assertEquals(4, project.getPlugins().size());
-        // ... of the following types:
         assertNotNull(
             "Project is expected to have OpenSearch pluginzip Publish plugin",
             project.getPlugins().findPlugin(org.opensearch.gradle.pluginzip.Publish.class)
@@ -122,10 +104,6 @@ public class PublishTests extends GradleUnitTestCase {
         assertNotNull(
             "Project is expected to have Publishing plugin (applied from MavenPublishPublish plugin)",
             project.getPlugins().findPlugin(org.gradle.api.publish.plugins.PublishingPlugin.class)
-        );
-        assertNotNull(
-            "Project is expected to have nebula MavenNebulaPublishPlugin plugin (applied from OpenSearch pluginzip plugin)",
-            project.getPlugins().findPlugin(nebula.plugin.publishing.maven.MavenNebulaPublishPlugin.class)
         );
     }
 
