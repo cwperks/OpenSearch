@@ -34,10 +34,8 @@ package org.opensearch.action.search;
 
 import org.opensearch.action.support.ActionFilters;
 import org.opensearch.action.support.HandledTransportAction;
-import org.opensearch.cluster.service.ClusterService;
 import org.opensearch.common.inject.Inject;
 import org.opensearch.core.action.ActionListener;
-import org.opensearch.core.common.io.stream.NamedWriteableRegistry;
 import org.opensearch.tasks.Task;
 import org.opensearch.transport.TransportService;
 
@@ -48,28 +46,16 @@ import org.opensearch.transport.TransportService;
  */
 public class TransportClearScrollAction extends HandledTransportAction<ClearScrollRequest, ClearScrollResponse> {
 
-    private final ClusterService clusterService;
-    private final SearchTransportService searchTransportService;
-    private final NamedWriteableRegistry namedWriteableRegistry;
+    private final ScrollService scrollService;
 
     @Inject
-    public TransportClearScrollAction(
-        TransportService transportService,
-        ClusterService clusterService,
-        ActionFilters actionFilters,
-        SearchTransportService searchTransportService,
-        NamedWriteableRegistry namedWriteableRegistry
-    ) {
+    public TransportClearScrollAction(TransportService transportService, ActionFilters actionFilters, ScrollService scrollService) {
         super(ClearScrollAction.NAME, transportService, actionFilters, ClearScrollRequest::new);
-        this.clusterService = clusterService;
-        this.searchTransportService = searchTransportService;
-        this.namedWriteableRegistry = namedWriteableRegistry;
+        this.scrollService = scrollService;
     }
 
     @Override
     protected void doExecute(Task task, ClearScrollRequest request, final ActionListener<ClearScrollResponse> listener) {
-        Runnable runnable = new ClearScrollController(request, listener, clusterService.state().nodes(), logger, searchTransportService);
-        runnable.run();
+        scrollService.clear(request, listener);
     }
-
 }
