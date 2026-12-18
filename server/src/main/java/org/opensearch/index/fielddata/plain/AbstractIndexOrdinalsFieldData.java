@@ -154,6 +154,12 @@ public abstract class AbstractIndexOrdinalsFieldData implements IndexOrdinalsFie
             }
         }
         try {
+            if (this instanceof SortedSetOrdinalsIndexFieldData sortedSet) {
+                ReaderLocalOrdinalsDirectoryReader local = ReaderLocalOrdinalsDirectoryReader.find(indexReader);
+                if (local != null) {
+                    return local.load(indexReader, sortedSet);
+                }
+            }
             return cache.load(indexReader, this);
         } catch (Exception e) {
             if (e instanceof OpenSearchException) {
