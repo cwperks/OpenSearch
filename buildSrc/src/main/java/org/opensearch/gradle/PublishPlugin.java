@@ -66,8 +66,7 @@ public class PublishPlugin implements Plugin<Project> {
 
     @Override
     public void apply(Project project) {
-        project.getPluginManager().apply("com.netflix.nebula.maven-base-publish");
-        project.getPluginManager().apply("com.netflix.nebula.maven-nebula-publish");
+        project.getPluginManager().apply(MavenPublicationPlugin.class);
         project.getPluginManager().apply(PomValidationPrecommitPlugin.class);
 
         configureJavadocJar(project);
@@ -99,6 +98,14 @@ public class PublishPlugin implements Plugin<Project> {
         }));
 
         PublishingExtension publishing = project.getExtensions().getByType(PublishingExtension.class);
+
+        project.afterEvaluate(p -> {
+            String description = p.getDescription();
+            publishing.getPublications().withType(MavenPublication.class).configureEach(pub -> {
+                pub.getPom().getName().convention(p.getName());
+                pub.getPom().getDescription().convention(description);
+            });
+        });
 
         project.getPluginManager().withPlugin("com.github.johnrengelman.shadow", plugin -> {
             MavenPublication publication = publishing.getPublications().maybeCreate("shadow", MavenPublication.class);
