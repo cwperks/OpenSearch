@@ -1,0 +1,236 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * The OpenSearch Contributors require contributions made to
+ * this file be licensed under the Apache-2.0 license or a
+ * compatible open source license.
+ */
+
+package org.opensearch.search.internal;
+
+import org.apache.lucene.index.LeafReaderContext;
+import org.apache.lucene.index.PostingsEnum;
+import org.apache.lucene.index.Term;
+import org.apache.lucene.index.Terms;
+import org.apache.lucene.index.TermsEnum;
+import org.apache.lucene.search.CollectionStatistics;
+import org.apache.lucene.search.DocIdSetIterator;
+import org.apache.lucene.search.IndexSearcher;
+import org.apache.lucene.search.Query;
+import org.apache.lucene.search.ScoreMode;
+import org.apache.lucene.search.Scorer;
+import org.apache.lucene.search.TermStatistics;
+import org.apache.lucene.search.Weight;
+import org.apache.lucene.search.join.BitSetProducer;
+import org.apache.lucene.util.BitSet;
+import org.apache.lucene.util.Bits;
+import org.apache.lucene.util.FixedBitSet;
+import org.apache.lucene.util.RamUsageEstimator;
+import org.opensearch.common.lucene.search.Queries;
+import org.opensearch.common.util.BigArrays;
+import org.opensearch.core.common.breaker.CircuitBreaker;
+import org.opensearch.core.indices.breaker.CircuitBreakerService;
+import org.opensearch.core.tasks.TaskCancelledException;
+
+import java.io.IOException;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Per-search BM25 statistics over live documents admitted by one mandatory filter. */
+final class VisibleSubsetStatistics {
+    private static final int CANCELLATION_INTERVAL = 1024;
+    private final IndexSearcher searcher;
+    private final SearchContext context;
+    private final Query filter;
+    private final Runnable checkCancelled;
+    private final CircuitBreaker breaker;
+    private final Map<String, CollectionStatistics> fields = new HashMap<>();
+    private final List<LeafReaderContext> leaves;
+    private BitSet[] visible;
+    private int maxDoc;
+
+    VisibleSubsetStatistics(IndexSearcher searcher, SearchContext context, Query filter, Runnable checkCancelled) {
+        this.searcher = searcher;
+        this.context = context;
+        this.filter = filter;
+        this.checkCancelled = checkCancelled;
+        this.leaves = searcher.getIndexReader().leaves();
+        BigArrays arrays = context.bigArrays();
+        CircuitBreakerService breakers = arrays == null ? null : arrays.breakerService();
+        breaker = breakers == null ? null : breakers.getBreaker(CircuitBreaker.REQUEST);
+    }
+
+    Query filter() {
+        return filter;
+    }
+
+    int maxDoc() throws IOException {
+        visibleDocs();
+        return maxDoc;
+    }
+
+    private void checkCancellation() {
+        if (context.isCancelled()) {
+            throw new TaskCancelledException("Cancelled while computing visible document statistics");
+        }
+        checkCancelled.run();
+    }
+
+    // Use a plain searcher so evaluating the filter cannot recursively request scoped statistics.
+    private synchronized BitSet[] visibleDocs() throws IOException {
+        if (visible != null) {
+            return visible;
+        }
+        checkCancellation();
+        IndexSearcher plain = new IndexSearcher(searcher.getIndexReader());
+        plain.setQueryCache(searcher.getQueryCache());
+        plain.setQueryCachingPolicy(searcher.getQueryCachingPolicy());
+        Weight weight = plain.createWeight(plain.rewrite(filter), ScoreMode.COMPLETE_NO_SCORES, 1f);
+        BitSetProducer parents = context.mapperService() != null && context.mapperService().hasNested()
+            ? context.bitsetFilterCache().getBitSetProducer(Queries.newNonNestedFilter())
+            : null;
+        BitSet[] segments = new BitSet[leaves.size()];
+        int count = 0;
+        for (LeafReaderContext leaf : leaves) {
+            checkCancellation();
+            Scorer scorer = weight.scorer(leaf);
+            if (scorer == null) {
+                continue;
+            }
+            int size = leaf.reader().maxDoc();
+            if (breaker != null) {
+                long bytes = visibleBitSetBytes(size);
+                breaker.addEstimateBytesAndMaybeBreak(bytes, "visible_docs");
+                context.addReleasable(() -> breaker.addWithoutBreaking(-bytes));
+            }
+            FixedBitSet docs = new FixedBitSet(size);
+            BitSet roots = parents == null ? null : parents.getBitSet(leaf);
+            if (parents != null && roots == null) {
+                continue;
+            }
+            Bits live = leaf.reader().getLiveDocs();
+            DocIdSetIterator matches = scorer.iterator();
+            int visited = 0;
+            for (int doc = matches.nextDoc(); doc != DocIdSetIterator.NO_MORE_DOCS; doc = matches.nextDoc()) {
+                if ((visited++ % CANCELLATION_INTERVAL) == 0) {
+                    checkCancellation();
+                }
+                if (live == null || live.get(doc)) {
+                    includeDocument(docs, roots, doc);
+                }
+            }
+            int cardinality = docs.cardinality();
+            if (cardinality > 0) {
+                segments[leaf.ord] = docs;
+                count += cardinality;
+            }
+        }
+        maxDoc = count;
+        visible = segments;
+        return visible;
+    }
+
+    // Nested documents are indexed in a block ending with their root. Ignore standalone child matches.
+    static void includeDocument(FixedBitSet docs, BitSet roots, int doc) {
+        if (roots == null) {
+            docs.set(doc);
+        } else if (roots.get(doc)) {
+            int start = doc == 0 ? 0 : roots.prevSetBit(doc - 1) + 1;
+            docs.set(start, doc + 1);
+        }
+    }
+
+    /** Count actual postings, including stacked tokens. A missing field contributes nothing to DFS. */
+    synchronized CollectionStatistics collectionStatistics(String field) throws IOException {
+        if (fields.containsKey(field)) {
+            return fields.get(field);
+        }
+        BitSet[] docs = visibleDocs();
+        Counts counts = new Counts();
+        long docCount = 0;
+        for (LeafReaderContext leaf : leaves) {
+            if (docs[leaf.ord] == null) {
+                continue;
+            }
+            Terms terms = leaf.reader().terms(field);
+            if (terms == null) {
+                continue;
+            }
+            int size = leaf.reader().maxDoc();
+            long bytes = visibleBitSetBytes(size);
+            if (breaker != null) {
+                breaker.addEstimateBytesAndMaybeBreak(bytes, "visible_docs_with_field");
+            }
+            try {
+                FixedBitSet withField = new FixedBitSet(size);
+                TermsEnum iterator = terms.iterator();
+                PostingsEnum postings = null;
+                while (iterator.next() != null) {
+                    checkCancellation();
+                    postings = iterator.postings(postings, PostingsEnum.FREQS);
+                    counts.add(postings, docs[leaf.ord], withField);
+                }
+                docCount += withField.cardinality();
+            } finally {
+                if (breaker != null) {
+                    breaker.addWithoutBreaking(-bytes);
+                }
+            }
+        }
+        CollectionStatistics result = docCount == 0
+            ? null
+            : new CollectionStatistics(field, maxDoc, docCount, counts.totalTermFreq, counts.docFreq);
+        fields.put(field, result);
+        return result;
+    }
+
+    TermStatistics termStatistics(Term term) throws IOException {
+        BitSet[] docs = visibleDocs();
+        Counts counts = new Counts();
+        for (LeafReaderContext leaf : leaves) {
+            if (docs[leaf.ord] == null) {
+                continue;
+            }
+            checkCancellation();
+            Terms terms = leaf.reader().terms(term.field());
+            if (terms != null) {
+                TermsEnum iterator = terms.iterator();
+                if (iterator.seekExact(term.bytes())) {
+                    counts.add(iterator.postings(null, PostingsEnum.FREQS), docs[leaf.ord], null);
+                }
+            }
+        }
+        return counts.docFreq == 0 ? null : new TermStatistics(term.bytes(), counts.docFreq, counts.totalTermFreq);
+    }
+
+    private final class Counts {
+        long docFreq;
+        long totalTermFreq;
+
+        void add(PostingsEnum postings, BitSet docs, FixedBitSet withField) throws IOException {
+            int visited = 0;
+            for (int doc = postings.nextDoc(); doc != DocIdSetIterator.NO_MORE_DOCS; doc = postings.nextDoc()) {
+                if ((visited++ % CANCELLATION_INTERVAL) == 0) {
+                    checkCancellation();
+                }
+                if (docs.get(doc)) {
+                    docFreq++;
+                    totalTermFreq += postings.freq();
+                    if (withField != null) {
+                        withField.set(doc);
+                    }
+                }
+            }
+        }
+    }
+
+    /** Heap bytes of the visible-doc bitset for a segment with {@code maxDoc} documents. */
+    static long visibleBitSetBytes(int maxDoc) {
+        return FIXED_BIT_SET_SHALLOW_BYTES + RamUsageEstimator.alignObjectSize(
+            RamUsageEstimator.NUM_BYTES_ARRAY_HEADER + (long) FixedBitSet.bits2words(maxDoc) * Long.BYTES
+        );
+    }
+
+    private static final long FIXED_BIT_SET_SHALLOW_BYTES = RamUsageEstimator.shallowSizeOfInstance(FixedBitSet.class);
+}

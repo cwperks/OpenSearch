@@ -119,6 +119,8 @@ public class ContextIndexSearcher extends IndexSearcher implements Releasable {
     private QueryProfiler profiler;
     private MutableQueryTimeout cancellable;
     private SearchContext searchContext;
+    private VisibleSubsetStatistics subset;
+    private volatile boolean statisticsServed;
 
     public ContextIndexSearcher(
         IndexReader reader,
@@ -552,30 +554,121 @@ public class ContextIndexSearcher extends IndexSearcher implements Releasable {
 
     @Override
     public TermStatistics termStatistics(Term term, int docFreq, long totalTermFreq) throws IOException {
-        if (aggregatedDfs == null) {
-            // we are either executing the dfs phase or the search_type doesn't include the dfs phase.
-            return super.termStatistics(term, docFreq, totalTermFreq);
+        statisticsServed = true;
+        // Use the coordinator's aggregate when available. A term or field missing from DFS
+        // still needs the same restriction when we compute its statistics locally.
+        if (aggregatedDfs != null) {
+            TermStatistics aggregate = aggregatedDfs.termStatistics().get(term);
+            if (aggregate != null) {
+                return aggregate;
+            }
         }
-        TermStatistics termStatistics = aggregatedDfs.termStatistics().get(term);
-        if (termStatistics == null) {
-            // we don't have stats for this - this might be a must_not clauses etc. that doesn't allow extract terms on the query
-            return super.termStatistics(term, docFreq, totalTermFreq);
+        return hasVisibleSubset() ? scopedTermStatistics(term) : super.termStatistics(term, docFreq, totalTermFreq);
+    }
+
+    /** Visible-subset term statistics for local scoring, with a floor when no visible document holds the term. */
+    private TermStatistics scopedTermStatistics(Term term) throws IOException {
+        TermStatistics visible = subset.termStatistics(term);
+        if (visible == null) {
+            // No visible document contains the term. We cannot return null: to Lucene null means the term is
+            // absent from the index, and TermQuery.TermWeight then leaves its SimScorer null while still building
+            // a scorer supplier from the term's real postings, which throws as soon as the supplier is asked for a
+            // scorer. Hand back the smallest statistics TermStatistics permits instead. Nothing visible can match
+            // the term, so the value never reaches a score, and being a constant it says nothing about how many
+            // hidden documents hold the term. The dfs phase must not take this substitution, which is why it calls
+            // visibleSubsetTermStatistics rather than this method.
+            return new TermStatistics(term.bytes(), 1, 1);
         }
-        return termStatistics;
+        return visible;
+    }
+
+    /**
+     * Visible-subset term statistics for the dfs phase, which aggregates per-shard numbers on the coordinator. This
+     * returns null when the term occurs in no visible document, so a shard that holds the term only in filtered-out
+     * documents contributes nothing to the aggregate. {@link #termStatistics(Term, int, long)} substitutes a floor for
+     * that null because it feeds local scoring, and the two must not be confused: using the floor here would make the
+     * aggregated docFreq depend on how many shards hold the term invisibly.
+     */
+    public TermStatistics visibleSubsetTermStatistics(Term term, int docFreq, long totalTermFreq) throws IOException {
+        statisticsServed = true;
+        if (hasVisibleSubset()) {
+            return subset.termStatistics(term);
+        }
+        return super.termStatistics(term, docFreq, totalTermFreq);
     }
 
     @Override
     public CollectionStatistics collectionStatistics(String field) throws IOException {
-        if (aggregatedDfs == null) {
-            // we are either executing the dfs phase or the search_type doesn't include the dfs phase.
-            return super.collectionStatistics(field);
+        statisticsServed = true;
+        // Use the coordinator's aggregate when available. A term or field missing from DFS
+        // still needs the same restriction when we compute its statistics locally.
+        if (aggregatedDfs != null) {
+            CollectionStatistics aggregate = aggregatedDfs.fieldStatistics().get(field);
+            if (aggregate != null) {
+                return aggregate;
+            }
         }
-        CollectionStatistics collectionStatistics = aggregatedDfs.fieldStatistics().get(field);
-        if (collectionStatistics == null) {
-            // we don't have stats for this - this might be a must_not clauses etc. that doesn't allow extract terms on the query
-            return super.collectionStatistics(field);
+        return hasVisibleSubset() ? scopedCollectionStatistics(field) : super.collectionStatistics(field);
+    }
+
+    /** Visible-subset collection statistics for local scoring, with a floor when no visible document has the field. */
+    private CollectionStatistics scopedCollectionStatistics(String field) throws IOException {
+        CollectionStatistics visible = subset.collectionStatistics(field);
+        if (visible == null && getIndexReader().maxDoc() > 0) {
+            // No visible document has the field. Lucene builds a scorer whenever term statistics are not null,
+            // and termStatistics substitutes a floor for a term with no visible document, so null here would
+            // reach the similarity and fail. Return the smallest statistics CollectionStatistics permits, as
+            // Lucene does for weights that need no scores. No visible document can match on this field, so
+            // the value never reaches a score. The dfs phase calls visibleSubsetCollectionStatistics instead.
+            return new CollectionStatistics(field, 1, 1, 1, 1);
         }
-        return collectionStatistics;
+        return visible;
+    }
+
+    /**
+     * Visible-subset collection statistics for the dfs phase. Returns null when no visible document has the field,
+     * so the shard adds nothing for the field to the coordinator's aggregate; {@link #collectionStatistics(String)}
+     * substitutes a floor for that case because it feeds local scoring.
+     *
+     * @param field the field
+     * @return the statistics over the visible subset, or null when no visible document has the field
+     * @throws IOException if the index cannot be read
+     */
+    public CollectionStatistics visibleSubsetCollectionStatistics(String field) throws IOException {
+        statisticsServed = true;
+        if (hasVisibleSubset()) {
+            return subset.collectionStatistics(field);
+        }
+        return super.collectionStatistics(field);
+    }
+
+    /**
+     * Declare the Lucene filter while converting the request to a query, before DFS or query weights
+     * read statistics. The caller must also enforce the filter in the query it returns.
+     */
+    void visibleSubsetFilter(Query filter) {
+        if (searchContext == null) {
+            throw new IllegalStateException("Scoped statistics require a search context");
+        }
+        Objects.requireNonNull(filter);
+        if (subset != null && subset.filter().equals(filter)) {
+            return;
+        }
+        if (statisticsServed || subset != null) {
+            throw new IllegalStateException("Declare one mandatory filter before reading statistics");
+        }
+        subset = new VisibleSubsetStatistics(this, searchContext, filter, cancellable::checkCancelled);
+    }
+
+    /** Whether DFS must collect statistics over a restricted population on this shard. */
+    public boolean hasVisibleSubset() {
+        return subset != null;
+    }
+
+    /** Number of documents this shard contributes to the DFS population. */
+    public int statisticsMaxDoc() throws IOException {
+        statisticsServed = true;
+        return subset == null ? getIndexReader().maxDoc() : subset.maxDoc();
     }
 
     /**
