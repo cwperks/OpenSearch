@@ -21,6 +21,7 @@ public class RestIndicesListActionTests extends OpenSearchTestCase {
         for (var route : action.routes()) {
             var size = route.parameters().stream().filter(p -> p.getKey().equals("size")).findFirst().orElseThrow();
             assertEquals(new RestParameter.IntRange(1, 5000), size.constraint().orElseThrow());
+            assertEquals(500, size.defaultValue().orElseThrow());
         }
         assertEquals(500, action.validateAndGetPageParams(new FakeRestRequest()).getSize());
         assertEquals(1, action.validateAndGetPageParams(new FakeRestRequest(Map.of("size", "1"))).getSize());

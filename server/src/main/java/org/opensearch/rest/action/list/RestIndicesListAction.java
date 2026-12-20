@@ -45,10 +45,8 @@ public class RestIndicesListAction extends RestIndicesAction {
 
     @Override
     public List<Route> routes() {
-        return List.of(
-            new Route(GET, "/_list/indices", PAGINATION.parameters()),
-            new Route(GET, "/_list/indices/{index}", PAGINATION.parameters())
-        );
+        var parameters = PAGINATION.parameters(defaultSort(), defaultPageSize());
+        return List.of(new Route(GET, "/_list/indices", parameters), new Route(GET, "/_list/indices/{index}", parameters));
     }
 
     @Override

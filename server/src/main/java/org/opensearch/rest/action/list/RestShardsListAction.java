@@ -35,10 +35,8 @@ public class RestShardsListAction extends RestShardsAction {
 
     @Override
     public List<Route> routes() {
-        return List.of(
-            new Route(GET, "/_list/shards", PAGINATION.parameters()),
-            new Route(GET, "/_list/shards/{index}", PAGINATION.parameters())
-        );
+        var parameters = PAGINATION.parameters(defaultSort(), defaultPageSize());
+        return List.of(new Route(GET, "/_list/shards", parameters), new Route(GET, "/_list/shards/{index}", parameters));
     }
 
     @Override

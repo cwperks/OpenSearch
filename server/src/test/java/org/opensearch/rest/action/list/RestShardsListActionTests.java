@@ -34,6 +34,9 @@ public class RestShardsListActionTests extends OpenSearchTestCase {
             var parameters = route.parameters().stream().collect(Collectors.toMap(RestParameter::getKey, p -> p));
             assertEquals(Set.of("size", "sort", "next_token"), parameters.keySet());
             assertEquals(new RestParameter.IntRange(2000, 20000), parameters.get("size").constraint().orElseThrow());
+            assertEquals(2000, parameters.get("size").defaultValue().orElseThrow());
+            assertEquals("asc", parameters.get("sort").defaultValue().orElseThrow());
+            assertTrue(parameters.get("next_token").defaultValue().isEmpty());
             assertEquals(new RestParameter.AllowedValues(Set.of("asc", "desc")), parameters.get("sort").constraint().orElseThrow());
         }
     }

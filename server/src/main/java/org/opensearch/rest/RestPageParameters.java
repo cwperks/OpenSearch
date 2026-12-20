@@ -31,12 +31,17 @@ public final class RestPageParameters {
 
     /** Creates page parameters with inclusive size bounds. */
     public RestPageParameters(int minimumSize, int maximumSize) {
-        size = RestParameter.intParam(PageParams.PARAM_SIZE, minimumSize, maximumSize);
+        size = RestParameter.intParam(PageParams.PARAM_SIZE).withMin(minimumSize).withMax(maximumSize);
     }
 
     /** Returns the declarations to register on each paginated route. */
     public List<RestParameter<?>> parameters() {
         return List.of(size, SORT, NEXT_TOKEN);
+    }
+
+    /** Exposes the handler's defaults on the route for introspection. */
+    public List<RestParameter<?>> parameters(String defaultSort, int defaultSize) {
+        return List.of(size.withDefault(defaultSize), SORT.withDefault(defaultSort), NEXT_TOKEN);
     }
 
     /** Reads the declared parameters, leaving the token opaque to the parser. */
