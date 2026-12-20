@@ -158,7 +158,7 @@ public final class SettingsDescriber {
     public static SettingValidation validationOf(Setting<?> setting) {
         Function<String, ?> parser = setting.getParser();
         if (parser instanceof Setting.EnumParser<?> p) {
-            return SettingValidation.forEnum(p.allowedValues());
+            return new SettingValidation.EnumValues(p.allowedValues());
         }
         if (parser instanceof Setting.BooleanParser) {
             return SettingValidation.ofType("boolean");
