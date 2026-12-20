@@ -17,103 +17,86 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Declared constraints of a single registered setting: the type and any declared bounds or canonical enum values.
- * Exists only to marshal the settings describe responses; it is derived from, not stored on,
- * {@link Setting}. Not serializable: the responses that carry it are local-only.
+ * Validation metadata for the cluster and index settings describe APIs.
  * @opensearch.internal
  */
-public final class SettingValidation implements ToXContentObject {
-    private final String type;
-    @Nullable
-    private final String min;
-    @Nullable
-    private final String max;
+public sealed interface SettingValidation extends ToXContentObject {
+    /** The value type reported by the describe APIs. */
+    String type();
 
-    private final List<String> allowedValues;
+    /** Suppressing unbounded parser sentinels can leave a setting with just its type. */
+    static SettingValidation of(String type, @Nullable String min, @Nullable String max) {
+        return min == null && max == null ? ofType(type) : new Range(type, min, max);
+    }
 
-    private SettingValidation(String type, @Nullable String min, @Nullable String max, List<String> allowedValues) {
-        this.allowedValues = List.copyOf(allowedValues);
-        this.type = Objects.requireNonNull(type, "type");
-        this.min = min;
-        this.max = max;
+    /** A setting with a known type and no declared bounds. */
+    static SettingValidation ofType(String type) {
+        return new TypeOnly(type);
     }
 
     /**
-     * Constraints for a setting whose value type is known.
-     *
-     * @param type the value type, for example {@code integer}, {@code boolean} or {@code byte_size}
-     * @param min  the inclusive lower bound in its string form, or {@code null} when none is declared
-     * @param max  the inclusive upper bound in its string form, or {@code null} when none is declared
+     * The parser declares a type without bounds or enumerated choices.
+     * @opensearch.internal
      */
-    public static SettingValidation of(String type, @Nullable String min, @Nullable String max) {
-        return new SettingValidation(type, min, max, List.of());
+    record TypeOnly(String type) implements SettingValidation {
+        public TypeOnly {
+            Objects.requireNonNull(type);
+        }
     }
 
-    /** Constraints for a setting whose value type is known but which declares no bounds. */
-    public static SettingValidation ofType(String type) {
-        return of(type, null, null);
+    /**
+     * Inclusive bounds. Either end may be open.
+     * @opensearch.internal
+     */
+    record Range(String type, @Nullable String min, @Nullable String max) implements SettingValidation {
+        public Range {
+            Objects.requireNonNull(type);
+            if (min == null && max == null) {
+                throw new IllegalArgumentException("a range requires at least one bound");
+            }
+        }
+
+        @Override
+        public String toString() {
+            return "SettingValidation{type=" + type + ", min=" + min + ", max=" + max + "}";
+        }
     }
 
-    /** Canonical enum values in declaration order. */
-    static SettingValidation forEnum(List<String> allowedValues) {
-        return new SettingValidation("enum", null, null, allowedValues);
-    }
+    /**
+     * Canonical values in declaration order.
+     * @opensearch.internal
+     */
+    record EnumValues(List<String> allowedValues) implements SettingValidation {
+        public EnumValues {
+            allowedValues = List.copyOf(allowedValues);
+            if (allowedValues.isEmpty()) {
+                throw new IllegalArgumentException("an enum requires at least one value");
+            }
+        }
 
-    /** Returns an empty list for settings without enumerated choices. */
-    public List<String> allowedValues() {
-        return allowedValues;
-    }
-
-    public String type() {
-        return type;
-    }
-
-    @Nullable
-    public String min() {
-        return min;
-    }
-
-    @Nullable
-    public String max() {
-        return max;
+        @Override
+        public String type() {
+            return "enum";
+        }
     }
 
     @Override
-    public XContentBuilder toXContent(XContentBuilder builder, Params params) throws IOException {
-        builder.startObject().field("type", type);
-        if (min != null) {
-            builder.field("min", min);
-        }
-        if (max != null) {
-            builder.field("max", max);
-        }
-        if (allowedValues.isEmpty() == false) {
-            builder.field("allowed_values", allowedValues);
+    default XContentBuilder toXContent(XContentBuilder builder, Params params) throws IOException {
+        builder.startObject().field("type", type());
+        switch (this) {
+            case TypeOnly ignored -> {
+                // The type is the entire response for this variant.
+            }
+            case Range range -> {
+                if (range.min() != null) {
+                    builder.field("min", range.min());
+                }
+                if (range.max() != null) {
+                    builder.field("max", range.max());
+                }
+            }
+            case EnumValues values -> builder.field("allowed_values", values.allowedValues());
         }
         return builder.endObject();
-    }
-
-    @Override
-    public boolean equals(Object o) {
-        if (this == o) return true;
-        if (o == null || getClass() != o.getClass()) return false;
-        SettingValidation that = (SettingValidation) o;
-        return type.equals(that.type)
-            && Objects.equals(min, that.min)
-            && Objects.equals(max, that.max)
-            && allowedValues.equals(that.allowedValues);
-    }
-
-    @Override
-    public int hashCode() {
-        return Objects.hash(type, min, max, allowedValues);
-    }
-
-    @Override
-    public String toString() {
-        if (allowedValues.isEmpty() == false) {
-            return "SettingValidation{type=" + type + ", allowedValues=" + allowedValues + "}";
-        }
-        return "SettingValidation{type=" + type + ", min=" + min + ", max=" + max + "}";
     }
 }

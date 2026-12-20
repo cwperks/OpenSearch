@@ -235,7 +235,7 @@ public class ClusterDescribeSettingsTests extends OpenSearchTestCase {
 
     public void testEnumSettingPreservesParserAndReportsCanonicalValues() {
         var setting = EnableAllocationDecider.CLUSTER_ROUTING_ALLOCATION_ENABLE_SETTING;
-        var validation = SettingsDescriber.validationOf(setting);
+        var validation = (SettingValidation.EnumValues) SettingsDescriber.validationOf(setting);
         assertEquals("enum", validation.type());
         assertEquals(List.of("none", "new_primaries", "primaries", "all"), validation.allowedValues());
         expectThrows(UnsupportedOperationException.class, () -> validation.allowedValues().clear());
@@ -279,8 +279,10 @@ public class ClusterDescribeSettingsTests extends OpenSearchTestCase {
             }
             SettingValidation validation = SettingsDescriber.validationOf(setting);
             if (validation != null) {
-                bounded++;
                 assertNotNull(setting.getKey(), validation.type());
+            }
+            if (validation instanceof SettingValidation.Range range) {
+                bounded++;
                 // A sentinel leaking through would surface as one of these strings. "-1" is only a sentinel for byte sizes;
                 // time settings legitimately declare -1 ("disabled") as their minimum and must report it.
                 // Integer/long MIN_VALUE and every MAX_VALUE mean "unbounded" and must be suppressed. Float/Double MIN_VALUE
@@ -293,11 +295,11 @@ public class ClusterDescribeSettingsTests extends OpenSearchTestCase {
                     Float.toString(Float.MAX_VALUE),
                     Double.toString(Double.MAX_VALUE)
                 )) {
-                    assertNotEquals(setting.getKey() + " min", sentinel, validation.min());
-                    assertNotEquals(setting.getKey() + " max", sentinel, validation.max());
+                    assertNotEquals(setting.getKey() + " min", sentinel, range.min());
+                    assertNotEquals(setting.getKey() + " max", sentinel, range.max());
                 }
                 if ("byte_size".equals(validation.type())) {
-                    assertNotEquals(setting.getKey() + " min", "-1", validation.min());
+                    assertNotEquals(setting.getKey() + " min", "-1", range.min());
                 }
             }
         }
@@ -569,8 +571,16 @@ public class ClusterDescribeSettingsTests extends OpenSearchTestCase {
         expectThrows(UnsupportedOperationException.class, () -> new ClusterDescribeSettingsResponse((StreamInput) null));
     }
 
+    public void testValidationVariants() {
+        expectThrows(IllegalArgumentException.class, () -> new SettingValidation.Range("integer", null, null));
+        expectThrows(IllegalArgumentException.class, () -> new SettingValidation.EnumValues(List.of()));
+        assertEquals(new SettingValidation.TypeOnly("integer"), SettingValidation.of("integer", null, null));
+        assertEquals(new SettingValidation.Range("integer", "1", null), SettingValidation.of("integer", "1", null));
+        assertEquals(new SettingValidation.Range("integer", null, "10"), SettingValidation.of("integer", null, "10"));
+    }
+
     public void testValueObjectContracts() {
-        var validation = SettingValidation.of("integer", "1", "10");
+        var validation = new SettingValidation.Range("integer", "1", "10");
         assertEquals("integer", validation.type());
         assertEquals("1", validation.min());
         assertEquals("10", validation.max());
@@ -591,8 +601,7 @@ public class ClusterDescribeSettingsTests extends OpenSearchTestCase {
         assertEquals(validation, validation);
         assertEquals(metadata, metadata);
         assertEquals(SettingValidation.ofType("boolean"), SettingValidation.of("boolean", null, null));
-        assertNull(SettingValidation.ofType("boolean").min());
-        assertNull(SettingValidation.ofType("boolean").max());
+        assertTrue(SettingValidation.ofType("boolean") instanceof SettingValidation.TypeOnly);
         assertEquals(metadata, SettingMetadata.withDefault(true, "5").withValidation(SettingValidation.of("integer", "1", "10")));
         assertEquals(metadata.hashCode(), SettingMetadata.withDefault(true, "5").withValidation(validation).hashCode());
         assertNotEquals(metadata, SettingMetadata.withDefault(true, "5"));
