@@ -66,9 +66,6 @@ import java.util.TreeSet;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.stream.Collectors;
 
-import static org.opensearch.action.pagination.PageParams.PARAM_ASC_SORT_VALUE;
-import static org.opensearch.action.pagination.PageParams.PARAM_DESC_SORT_VALUE;
-
 /**
  * Base handler for REST requests.
  * <p>
@@ -81,6 +78,7 @@ import static org.opensearch.action.pagination.PageParams.PARAM_DESC_SORT_VALUE;
  */
 @PublicApi(since = "1.0.0")
 public abstract class BaseRestHandler implements RestHandler {
+    private static final RestPageParameters PAGE_PARAMETERS = new RestPageParameters(1, Integer.MAX_VALUE);
 
     public static final Setting<Boolean> MULTI_ALLOW_EXPLICIT_INDEX = Setting.boolSetting(
         "rest.action.multi.allow_explicit_index",
@@ -386,16 +384,6 @@ public abstract class BaseRestHandler implements RestHandler {
      * Validate and return the page params required for pagination.
      */
     protected PageParams validateAndGetPageParams(RestRequest restRequest, String defaultSortValue, int defaultPageSize) {
-        PageParams pageParams = restRequest.parsePaginatedQueryParams(defaultSortValue, defaultPageSize);
-
-        // validating pageSize
-        if (pageParams.getSize() <= 0) {
-            throw new IllegalArgumentException("size must be greater than zero");
-        }
-        // Validating sort order
-        if ((PARAM_ASC_SORT_VALUE.equals(pageParams.getSort()) || PARAM_DESC_SORT_VALUE.equals(pageParams.getSort())) == false) {
-            throw new IllegalArgumentException("value of sort can either be asc or desc");
-        }
-        return pageParams;
+        return PAGE_PARAMETERS.parse(restRequest, defaultSortValue, defaultPageSize);
     }
 }
