@@ -157,6 +157,9 @@ public final class SettingsDescriber {
     @Nullable
     public static SettingValidation validationOf(Setting<?> setting) {
         Function<String, ?> parser = setting.getParser();
+        if (parser instanceof Setting.EnumParser<?> p) {
+            return SettingValidation.forEnum(p.allowedValues());
+        }
         if (parser instanceof Setting.BooleanParser) {
             return SettingValidation.ofType("boolean");
         }
@@ -211,8 +214,7 @@ public final class SettingsDescriber {
         if (parser instanceof Setting.MinMaxTimeValueParser p) {
             return SettingValidation.of("time", p.getMin().getStringRep(), p.getMax().getStringRep());
         }
-        // Everything else (strings, enums, lists, plain timeSetting, secure settings) is an opaque function: neither the
-        // value type nor any bound can be read from it.
+        // Opaque parsers, including enums declared without enumSetting, expose no validation metadata.
         return null;
     }
 }

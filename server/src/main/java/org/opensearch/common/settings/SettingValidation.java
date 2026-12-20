@@ -13,11 +13,12 @@ import org.opensearch.core.xcontent.ToXContentObject;
 import org.opensearch.core.xcontent.XContentBuilder;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Objects;
 
 /**
- * Declared constraints of a single registered setting: the value type, and the inclusive minimum and maximum when the
- * setting declares them. Exists only to marshal the settings describe responses; it is derived from, not stored on,
+ * Declared constraints of a single registered setting: the type and any declared bounds or canonical enum values.
+ * Exists only to marshal the settings describe responses; it is derived from, not stored on,
  * {@link Setting}. Not serializable: the responses that carry it are local-only.
  * @opensearch.internal
  */
@@ -28,7 +29,10 @@ public final class SettingValidation implements ToXContentObject {
     @Nullable
     private final String max;
 
-    private SettingValidation(String type, @Nullable String min, @Nullable String max) {
+    private final List<String> allowedValues;
+
+    private SettingValidation(String type, @Nullable String min, @Nullable String max, List<String> allowedValues) {
+        this.allowedValues = List.copyOf(allowedValues);
         this.type = Objects.requireNonNull(type, "type");
         this.min = min;
         this.max = max;
@@ -42,12 +46,22 @@ public final class SettingValidation implements ToXContentObject {
      * @param max  the inclusive upper bound in its string form, or {@code null} when none is declared
      */
     public static SettingValidation of(String type, @Nullable String min, @Nullable String max) {
-        return new SettingValidation(type, min, max);
+        return new SettingValidation(type, min, max, List.of());
     }
 
     /** Constraints for a setting whose value type is known but which declares no bounds. */
     public static SettingValidation ofType(String type) {
-        return new SettingValidation(type, null, null);
+        return of(type, null, null);
+    }
+
+    /** Canonical enum values in declaration order. */
+    static SettingValidation forEnum(List<String> allowedValues) {
+        return new SettingValidation("enum", null, null, allowedValues);
+    }
+
+    /** Returns an empty list for settings without enumerated choices. */
+    public List<String> allowedValues() {
+        return allowedValues;
     }
 
     public String type() {
@@ -73,6 +87,9 @@ public final class SettingValidation implements ToXContentObject {
         if (max != null) {
             builder.field("max", max);
         }
+        if (allowedValues.isEmpty() == false) {
+            builder.field("allowed_values", allowedValues);
+        }
         return builder.endObject();
     }
 
@@ -81,16 +98,22 @@ public final class SettingValidation implements ToXContentObject {
         if (this == o) return true;
         if (o == null || getClass() != o.getClass()) return false;
         SettingValidation that = (SettingValidation) o;
-        return type.equals(that.type) && Objects.equals(min, that.min) && Objects.equals(max, that.max);
+        return type.equals(that.type)
+            && Objects.equals(min, that.min)
+            && Objects.equals(max, that.max)
+            && allowedValues.equals(that.allowedValues);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(type, min, max);
+        return Objects.hash(type, min, max, allowedValues);
     }
 
     @Override
     public String toString() {
+        if (allowedValues.isEmpty() == false) {
+            return "SettingValidation{type=" + type + ", allowedValues=" + allowedValues + "}";
+        }
         return "SettingValidation{type=" + type + ", min=" + min + ", max=" + max + "}";
     }
 }

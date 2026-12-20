@@ -80,3 +80,17 @@
       catch: bad_request
       indices.describe_settings:
         settings: "index.?"
+---
+"Describe canonical values for routing enums":
+  - skip:
+      version: " - 3.10.99"
+      reason: "Enum validation metadata introduced in 3.11.0"
+  - do:
+      indices.describe_settings:
+        settings: "index.routing.allocation.enable,index.routing.rebalance.enable"
+  - match: { settings.index\.routing\.allocation\.enable.default: "all" }
+  - match: { settings.index\.routing\.allocation\.enable.validation.type: "enum" }
+  - match: { settings.index\.routing\.allocation\.enable.validation.allowed_values: ["none", "new_primaries", "primaries", "all"] }
+  - match: { settings.index\.routing\.rebalance\.enable.default: "all" }
+  - match: { settings.index\.routing\.rebalance\.enable.validation.type: "enum" }
+  - match: { settings.index\.routing\.rebalance\.enable.validation.allowed_values: ["none", "primaries", "replicas", "all"] }

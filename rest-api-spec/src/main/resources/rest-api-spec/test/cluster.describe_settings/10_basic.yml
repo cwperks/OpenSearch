@@ -42,3 +42,17 @@
   - match: { settings.cluster\.routing\.allocation\.disk\.watermark\.low.dynamic: true }
   - match: { settings.cluster\.routing\.allocation\.disk\.watermark\.high.dynamic: true }
   - match: { settings.cluster\.routing\.allocation\.disk\.watermark\.flood_stage.dynamic: true }
+---
+"Describe canonical values for routing enums":
+  - skip:
+      version: " - 3.10.99"
+      reason: "Enum validation metadata introduced in 3.11.0"
+  - do:
+      cluster.describe_settings:
+        settings: "cluster.routing.allocation.enable,cluster.routing.rebalance.enable"
+  - match: { settings.cluster\.routing\.allocation\.enable.default: "all" }
+  - match: { settings.cluster\.routing\.allocation\.enable.validation.type: "enum" }
+  - match: { settings.cluster\.routing\.allocation\.enable.validation.allowed_values: ["none", "new_primaries", "primaries", "all"] }
+  - match: { settings.cluster\.routing\.rebalance\.enable.default: "all" }
+  - match: { settings.cluster\.routing\.rebalance\.enable.validation.type: "enum" }
+  - match: { settings.cluster\.routing\.rebalance\.enable.validation.allowed_values: ["none", "primaries", "replicas", "all"] }

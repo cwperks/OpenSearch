@@ -34,7 +34,7 @@ public final class SettingMetadata implements ToXContentObject {
      * @param dynamic      whether the setting can be updated on a running cluster
      * @param defaultValue the declared default in its string form (see {@link SettingsDescriber} for what "declared" covers), or
      *                     {@code null} when none should be reported
-     * @param validation   the declared value type and bounds, or {@code null} when neither is known
+     * @param validation   the declared value type and constraints, or {@code null} when unknown
      * @param description  the declared description, or {@code null} when none has been written
      */
     private SettingMetadata(
