@@ -10,14 +10,13 @@ package org.opensearch.rest.action.list;
 
 import org.opensearch.action.pagination.PageParams;
 import org.opensearch.action.pagination.ShardPaginationStrategy;
+import org.opensearch.rest.RestPageParameters;
 import org.opensearch.rest.RestRequest;
 import org.opensearch.rest.action.cat.RestShardsAction;
 
 import java.util.List;
 import java.util.Objects;
 
-import static java.util.Arrays.asList;
-import static java.util.Collections.unmodifiableList;
 import static org.opensearch.rest.RestRequest.Method.GET;
 
 /**
@@ -29,10 +28,15 @@ public class RestShardsListAction extends RestShardsAction {
 
     protected static final int MAX_SUPPORTED_LIST_SHARDS_PAGE_SIZE = 20000;
     protected static final int MIN_SUPPORTED_LIST_SHARDS_PAGE_SIZE = 2000;
+    private static final RestPageParameters PAGINATION = new RestPageParameters(
+        MIN_SUPPORTED_LIST_SHARDS_PAGE_SIZE,
+        MAX_SUPPORTED_LIST_SHARDS_PAGE_SIZE
+    );
 
     @Override
     public List<Route> routes() {
-        return unmodifiableList(asList(new Route(GET, "/_list/shards"), new Route(GET, "/_list/shards/{index}")));
+        var parameters = PAGINATION.parameters(defaultSort(), defaultPageSize());
+        return List.of(new Route(GET, "/_list/shards", parameters), new Route(GET, "/_list/shards/{index}", parameters));
     }
 
     @Override
@@ -53,13 +57,7 @@ public class RestShardsListAction extends RestShardsAction {
 
     @Override
     protected PageParams validateAndGetPageParams(RestRequest restRequest) {
-        PageParams pageParams = super.validateAndGetPageParams(restRequest);
-        // validate max supported pageSize
-        if (pageParams.getSize() < MIN_SUPPORTED_LIST_SHARDS_PAGE_SIZE) {
-            throw new IllegalArgumentException("size should at least be [" + MIN_SUPPORTED_LIST_SHARDS_PAGE_SIZE + "]");
-        } else if (pageParams.getSize() > MAX_SUPPORTED_LIST_SHARDS_PAGE_SIZE) {
-            throw new IllegalArgumentException("size should be less than [" + MAX_SUPPORTED_LIST_SHARDS_PAGE_SIZE + "]");
-        }
+        PageParams pageParams = PAGINATION.parse(restRequest, defaultSort(), defaultPageSize());
         // Next Token in the request will be validated by the ShardStrategyToken itself.
         if (Objects.nonNull(pageParams.getRequestedToken())) {
             ShardPaginationStrategy.ShardStrategyToken.validateShardStrategyToken(pageParams.getRequestedToken());

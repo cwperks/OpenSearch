@@ -17,7 +17,6 @@ import java.io.IOException;
 import java.util.Objects;
 
 import static org.opensearch.action.pagination.PageParams.PARAM_ASC_SORT_VALUE;
-import static org.opensearch.action.pagination.PageParams.PARAM_DESC_SORT_VALUE;
 
 /**
  * Base Transport action class for _list API.
@@ -54,16 +53,7 @@ public abstract class AbstractListAction extends AbstractCatAction {
      * to pagination along with any respective validations to be added here.
      */
     protected PageParams validateAndGetPageParams(RestRequest restRequest) {
-        PageParams pageParams = restRequest.parsePaginatedQueryParams(defaultSort(), defaultPageSize());
-        // validating pageSize
-        if (pageParams.getSize() <= 0) {
-            throw new IllegalArgumentException("size must be greater than zero");
-        }
-        // Validating sort order
-        if (!(PARAM_ASC_SORT_VALUE.equals(pageParams.getSort()) || PARAM_DESC_SORT_VALUE.equals(pageParams.getSort()))) {
-            throw new IllegalArgumentException("value of sort can either be asc or desc");
-        }
-        return pageParams;
+        return validateAndGetPageParams(restRequest, defaultSort(), defaultPageSize());
     }
 
     protected int defaultPageSize() {
