@@ -8,6 +8,8 @@
 
 package org.opensearch.action.admin.cluster.settings;
 
+import org.opensearch.cluster.routing.allocation.decider.EnableAllocationDecider;
+import org.opensearch.cluster.routing.allocation.decider.EnableAllocationDecider.Allocation;
 import org.opensearch.common.io.stream.BytesStreamOutput;
 import org.opensearch.common.settings.ClusterSettings;
 import org.opensearch.common.settings.SecureSetting;
@@ -229,6 +231,30 @@ public class ClusterDescribeSettingsTests extends OpenSearchTestCase {
             SettingValidation.of("memory_size", "0%", "100%"),
             SettingsDescriber.validationOf(Setting.memorySizeSetting("p.memory.bytes", new ByteSizeValue(1, ByteSizeUnit.GB), NodeScope))
         );
+    }
+
+    public void testEnumSettingPreservesParserAndReportsCanonicalValues() {
+        var setting = EnableAllocationDecider.CLUSTER_ROUTING_ALLOCATION_ENABLE_SETTING;
+        var validation = SettingsDescriber.validationOf(setting);
+        assertEquals("enum", validation.type());
+        assertEquals(List.of("none", "new_primaries", "primaries", "all"), validation.allowedValues());
+        expectThrows(UnsupportedOperationException.class, () -> validation.allowedValues().clear());
+        assertEquals(Allocation.NEW_PRIMARIES, setting.get(Settings.builder().put(setting.getKey(), "New_Primaries").build()));
+        var error = expectThrows(
+            IllegalArgumentException.class,
+            () -> setting.get(Settings.builder().put(setting.getKey(), "bad").build())
+        );
+        assertEquals("Illegal allocation.enable value [BAD]", error.getMessage());
+    }
+
+    public void testEnumSettingRejectsInconsistentParser() {
+        expectThrows(IllegalArgumentException.class, () -> Setting.enumSetting("p.enum", Allocation.ALL, raw -> Allocation.ALL, NodeScope));
+    }
+
+    public void testFilteredEnumSettingIsOmitted() {
+        var setting = Setting.enumSetting("p.enum", Allocation.ALL, Allocation::parse, NodeScope, Filtered);
+        var registry = new ClusterSettings(Settings.EMPTY, Set.of(setting));
+        assertTrue(describe(registry, NO_FILTER, "p.enum").settings().isEmpty());
     }
 
     public void testValidationOfReturnsNullForOpaqueParsers() {

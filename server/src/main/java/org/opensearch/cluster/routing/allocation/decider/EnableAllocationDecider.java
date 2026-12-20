@@ -77,31 +77,31 @@ public class EnableAllocationDecider extends AllocationDecider {
 
     public static final String NAME = "enable";
 
-    public static final Setting<Allocation> CLUSTER_ROUTING_ALLOCATION_ENABLE_SETTING = new Setting<>(
+    public static final Setting<Allocation> CLUSTER_ROUTING_ALLOCATION_ENABLE_SETTING = Setting.enumSetting(
         "cluster.routing.allocation.enable",
-        Allocation.ALL.toString(),
+        Allocation.ALL,
         Allocation::parse,
         Property.Dynamic,
         Property.NodeScope
     );
-    public static final Setting<Allocation> INDEX_ROUTING_ALLOCATION_ENABLE_SETTING = new Setting<>(
+    public static final Setting<Allocation> INDEX_ROUTING_ALLOCATION_ENABLE_SETTING = Setting.enumSetting(
         "index.routing.allocation.enable",
-        Allocation.ALL.toString(),
+        Allocation.ALL,
         Allocation::parse,
         Property.Dynamic,
         Property.IndexScope
     );
 
-    public static final Setting<Rebalance> CLUSTER_ROUTING_REBALANCE_ENABLE_SETTING = new Setting<>(
+    public static final Setting<Rebalance> CLUSTER_ROUTING_REBALANCE_ENABLE_SETTING = Setting.enumSetting(
         "cluster.routing.rebalance.enable",
-        Rebalance.ALL.toString(),
+        Rebalance.ALL,
         Rebalance::parse,
         Property.Dynamic,
         Property.NodeScope
     );
-    public static final Setting<Rebalance> INDEX_ROUTING_REBALANCE_ENABLE_SETTING = new Setting<>(
+    public static final Setting<Rebalance> INDEX_ROUTING_REBALANCE_ENABLE_SETTING = Setting.enumSetting(
         "index.routing.rebalance.enable",
-        Rebalance.ALL.toString(),
+        Rebalance.ALL,
         Rebalance::parse,
         Property.Dynamic,
         Property.IndexScope

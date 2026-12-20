@@ -38,6 +38,7 @@ import org.opensearch.OpenSearchParseException;
 import org.opensearch.Version;
 import org.opensearch.common.Booleans;
 import org.opensearch.common.Nullable;
+import org.opensearch.common.annotation.ExperimentalApi;
 import org.opensearch.common.annotation.PublicApi;
 import org.opensearch.common.collect.Tuple;
 import org.opensearch.common.regex.Regex;
@@ -98,8 +99,8 @@ import java.util.stream.Stream;
  * public enum Color {
  *     RED, GREEN, BLUE;
  * }
- * public static final Setting<Color> MY_BOOLEAN =
- *     new Setting<>("my.color.setting", Color.RED.toString(), Color::valueOf, Setting.Property.NodeScope);
+ * public static final Setting<Color> MY_COLOR =
+ *     Setting.enumSetting("my.color.setting", Color.RED, Color::valueOf, Setting.Property.NodeScope);
  * }
  * </pre>
  *
@@ -2143,6 +2144,38 @@ public class Setting<T> implements ToXContentObject {
             throw new IllegalArgumentException("Failed to parse value [" + s + "] for setting [" + key + "] must be >= " + minValue);
         }
         return timeValue;
+    }
+
+    /**
+     * Declares an enum setting whose canonical values are exposed by the settings describe APIs.
+     * Each constant's {@code toString()} must be a valid setting value. The parser may accept
+     * additional spellings, which are omitted from the list of canonical values.
+     */
+    @ExperimentalApi
+    public static <E extends Enum<E>> Setting<E> enumSetting(
+        String key,
+        E defaultValue,
+        Function<String, E> parser,
+        Property... properties
+    ) {
+        List<String> values = new ArrayList<>();
+        for (E constant : defaultValue.getDeclaringClass().getEnumConstants()) {
+            String value = constant.toString();
+            if (parser.apply(value) != constant) {
+                throw new IllegalArgumentException(
+                    "setting [" + key + "] cannot parse enum value [" + value + "] as [" + constant.name() + "]"
+                );
+            }
+            values.add(value);
+        }
+        return new Setting<>(key, defaultValue.toString(), new EnumParser<>(parser, List.copyOf(values)), properties);
+    }
+
+    record EnumParser<E extends Enum<E>>(Function<String, E> delegate, List<String> allowedValues) implements Function<String, E> {
+        @Override
+        public E apply(String value) {
+            return delegate.apply(value);
+        }
     }
 
     public static Setting<Boolean> boolSetting(String key, boolean defaultValue, Property... properties) {
