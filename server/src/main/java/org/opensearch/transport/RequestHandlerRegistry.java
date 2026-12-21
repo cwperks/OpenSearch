@@ -42,6 +42,7 @@ import org.opensearch.search.internal.ShardSearchRequest;
 import org.opensearch.tasks.CancellableTask;
 import org.opensearch.tasks.Task;
 import org.opensearch.tasks.TaskManager;
+import org.opensearch.tasks.TaskOutcome;
 
 import java.io.IOException;
 
@@ -91,7 +92,8 @@ public final class RequestHandlerRegistry<Request extends TransportRequest> {
         final Task task = taskManager.register(channel.getChannelType(), action, request);
         ThreadContext.StoredContext contextToRestore = taskManager.taskExecutionStarted(task);
 
-        Releasable unregisterTask = () -> taskManager.unregister(task);
+        TaskTransportChannel taskChannel = null;
+        Releasable tracking = null;
         try {
             if (channel instanceof BaseTcpTransportChannel baseTcpTransportChannel && task instanceof CancellableTask cancellableTask) {
                 if (request instanceof ShardSearchRequest shardSearchRequest) {
@@ -101,14 +103,22 @@ public final class RequestHandlerRegistry<Request extends TransportRequest> {
                     );
                 }
                 final TcpChannel tcpChannel = baseTcpTransportChannel.getChannel();
-                final Releasable stopTracking = taskManager.startTrackingCancellableChannelTask(tcpChannel, cancellableTask);
-                unregisterTask = Releasables.wrap(unregisterTask, stopTracking);
+                tracking = taskManager.startTrackingCancellableChannelTask(tcpChannel, cancellableTask);
             }
-            final TaskTransportChannel taskTransportChannel = new TaskTransportChannel(channel, unregisterTask);
-            handler.messageReceived(request, taskTransportChannel, task);
-            unregisterTask = null;
+            final Releasable stopTracking = tracking;
+            taskChannel = new TaskTransportChannel(
+                channel,
+                outcome -> Releasables.close(() -> taskManager.unregister(task, outcome), stopTracking)
+            );
+            handler.messageReceived(request, taskChannel, task);
+        } catch (Exception | Error e) {
+            if (taskChannel == null) {
+                Releasables.close(() -> taskManager.unregister(task, TaskOutcome.fromFailure(e)), tracking);
+            } else {
+                taskChannel.finish(TaskOutcome.fromFailure(e));
+            }
+            throw e;
         } finally {
-            Releasables.close(unregisterTask);
             contextToRestore.restore();
         }
     }
