@@ -34,14 +34,11 @@ package org.opensearch.action.search;
 
 import org.opensearch.action.support.ActionFilters;
 import org.opensearch.action.support.HandledTransportAction;
-import org.opensearch.cluster.service.ClusterService;
 import org.opensearch.common.inject.Inject;
 import org.opensearch.core.action.ActionListener;
 import org.opensearch.core.common.io.stream.Writeable;
 import org.opensearch.tasks.Task;
-import org.opensearch.threadpool.ThreadPool;
 import org.opensearch.transport.TransportService;
-import org.opensearch.wlm.WorkloadGroupTask;
 
 /**
  * Perform the search scroll
@@ -50,74 +47,16 @@ import org.opensearch.wlm.WorkloadGroupTask;
  */
 public class TransportSearchScrollAction extends HandledTransportAction<SearchScrollRequest, SearchResponse> {
 
-    private final ClusterService clusterService;
-    private final SearchTransportService searchTransportService;
-    private final SearchPhaseController searchPhaseController;
-    private final ThreadPool threadPool;
-    private final SearchExecutionGate searchExecutionGate;
+    private final ScrollService scrollService;
 
     @Inject
-    public TransportSearchScrollAction(
-        TransportService transportService,
-        ClusterService clusterService,
-        ActionFilters actionFilters,
-        SearchTransportService searchTransportService,
-        SearchPhaseController searchPhaseController,
-        ThreadPool threadPool,
-        SearchExecutionGate searchExecutionGate
-    ) {
+    public TransportSearchScrollAction(TransportService transportService, ActionFilters actionFilters, ScrollService scrollService) {
         super(SearchScrollAction.NAME, transportService, actionFilters, (Writeable.Reader<SearchScrollRequest>) SearchScrollRequest::new);
-        this.clusterService = clusterService;
-        this.searchTransportService = searchTransportService;
-        this.searchPhaseController = searchPhaseController;
-        this.threadPool = threadPool;
-        this.searchExecutionGate = searchExecutionGate;
+        this.scrollService = scrollService;
     }
 
     @Override
     protected void doExecute(Task task, SearchScrollRequest request, ActionListener<SearchResponse> listener) {
-        if (task instanceof WorkloadGroupTask workloadGroupTask) {
-            workloadGroupTask.setWorkloadGroupId(threadPool.getThreadContext());
-        }
-        // Scroll pages are admitted too, or ?scroll= would bypass the limit.
-        searchExecutionGate.execute(task, request, listener, admittedListener -> executeScroll(task, request, admittedListener));
-    }
-
-    private void executeScroll(Task task, SearchScrollRequest request, ActionListener<SearchResponse> listener) {
-        try {
-            ParsedScrollId scrollId = request.parseScrollId();
-            Runnable action;
-            switch (scrollId.getType()) {
-                case ParsedScrollId.QUERY_THEN_FETCH_TYPE:
-                    action = new SearchScrollQueryThenFetchAsyncAction(
-                        logger,
-                        clusterService,
-                        searchTransportService,
-                        searchPhaseController,
-                        request,
-                        (SearchTask) task,
-                        scrollId,
-                        listener
-                    );
-                    break;
-                case ParsedScrollId.QUERY_AND_FETCH_TYPE: // TODO can we get rid of this?
-                    action = new SearchScrollQueryAndFetchAsyncAction(
-                        logger,
-                        clusterService,
-                        searchTransportService,
-                        searchPhaseController,
-                        request,
-                        (SearchTask) task,
-                        scrollId,
-                        listener
-                    );
-                    break;
-                default:
-                    throw new IllegalArgumentException("Scroll id type [" + scrollId.getType() + "] unrecognized");
-            }
-            action.run();
-        } catch (Exception e) {
-            listener.onFailure(e);
-        }
+        scrollService.fetchPage(task, request, listener);
     }
 }

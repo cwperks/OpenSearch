@@ -67,12 +67,14 @@ public class TransportSearchScrollActionTests extends OpenSearchTestCase {
         try {
             TransportSearchScrollAction action = new TransportSearchScrollAction(
                 mock(TransportService.class),
-                mock(ClusterService.class),
                 new ActionFilters(Collections.emptySet()),
-                mock(SearchTransportService.class),
-                new SearchPhaseController(new NamedWriteableRegistry(Collections.emptyList()), (searchSourceBuilder) -> null),
-                threadPool,
-                searchExecutionGate
+                new ScrollService(
+                    mock(ClusterService.class),
+                    mock(SearchTransportService.class),
+                    new SearchPhaseController(new NamedWriteableRegistry(Collections.emptyList()), (searchSourceBuilder) -> null),
+                    threadPool,
+                    searchExecutionGate
+                )
             );
             SearchTask task = new SearchTask(
                 1,
