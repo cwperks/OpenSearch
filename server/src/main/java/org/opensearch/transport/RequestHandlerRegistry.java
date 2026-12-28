@@ -34,13 +34,13 @@ package org.opensearch.transport;
 
 import org.opensearch.common.annotation.PublicApi;
 import org.opensearch.common.lease.Releasable;
-import org.opensearch.common.lease.Releasables;
 import org.opensearch.common.util.concurrent.ThreadContext;
 import org.opensearch.core.common.io.stream.StreamInput;
 import org.opensearch.core.common.io.stream.Writeable;
 import org.opensearch.search.internal.ShardSearchRequest;
 import org.opensearch.tasks.CancellableTask;
 import org.opensearch.tasks.Task;
+import org.opensearch.tasks.TaskCompletion;
 import org.opensearch.tasks.TaskManager;
 
 import java.io.IOException;
@@ -89,29 +89,35 @@ public final class RequestHandlerRegistry<Request extends TransportRequest> {
 
     public void processMessageReceived(Request request, TransportChannel channel) throws Exception {
         final Task task = taskManager.register(channel.getChannelType(), action, request);
-        ThreadContext.StoredContext contextToRestore = taskManager.taskExecutionStarted(task);
+        try (ThreadContext.StoredContext ignored = taskManager.taskExecutionStarted(task)) {
+            TaskCompletion completion = inboundTaskCompletion(request, channel, task);
+            try {
+                handler.messageReceived(request, new TaskTransportChannel(channel, completion), task);
+            } catch (Exception | Error e) {
+                // The handler may already have sent a response before throwing.
+                completion.completeWithoutOutcome();
+                throw e;
+            }
+        }
+    }
 
-        Releasable unregisterTask = () -> taskManager.unregister(task);
-        try {
-            if (channel instanceof BaseTcpTransportChannel baseTcpTransportChannel && task instanceof CancellableTask cancellableTask) {
+    private TaskCompletion inboundTaskCompletion(Request request, TransportChannel channel, Task task) {
+        if (channel instanceof BaseTcpTransportChannel tcpChannel && task instanceof CancellableTask cancellableTask) {
+            try {
                 if (request instanceof ShardSearchRequest shardSearchRequest) {
-                    // on receiving request, update the inbound network time to reflect time spent in transit over the network
                     shardSearchRequest.setInboundNetworkTime(
                         Math.max(0, System.currentTimeMillis() - shardSearchRequest.getInboundNetworkTime())
                     );
                 }
-                final TcpChannel tcpChannel = baseTcpTransportChannel.getChannel();
-                final Releasable stopTracking = taskManager.startTrackingCancellableChannelTask(tcpChannel, cancellableTask);
-                unregisterTask = Releasables.wrap(unregisterTask, stopTracking);
+                Releasable stopTracking = taskManager.startTrackingCancellableChannelTask(tcpChannel.getChannel(), cancellableTask);
+                return TaskCompletion.forInboundTask(taskManager, task, stopTracking);
+            } catch (RuntimeException | Error e) {
+                // No completion handle has been handed to the channel yet.
+                taskManager.unregister(task);
+                throw e;
             }
-            unregisterTask = Releasables.releaseOnce(unregisterTask);
-            final TaskTransportChannel taskTransportChannel = new TaskTransportChannel(channel, unregisterTask);
-            handler.messageReceived(request, taskTransportChannel, task);
-            unregisterTask = null;
-        } finally {
-            Releasables.close(unregisterTask);
-            contextToRestore.restore();
         }
+        return TaskCompletion.forInboundTask(taskManager, task, null);
     }
 
     public boolean isForceExecution() {

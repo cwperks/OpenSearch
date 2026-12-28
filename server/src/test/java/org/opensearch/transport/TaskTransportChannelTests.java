@@ -9,6 +9,9 @@
 package org.opensearch.transport;
 
 import org.opensearch.core.transport.TransportResponse;
+import org.opensearch.tasks.Task;
+import org.opensearch.tasks.TaskCompletion;
+import org.opensearch.tasks.TaskManager;
 import org.opensearch.test.OpenSearchTestCase;
 
 import static org.mockito.Mockito.mock;
@@ -30,7 +33,7 @@ public class TaskTransportChannelTests extends OpenSearchTestCase {
     public void setUp() throws Exception {
         super.setUp();
         delegate = mock(TransportChannel.class);
-        channel = new TaskTransportChannel(delegate, () -> {});
+        channel = new TaskTransportChannel(delegate, TaskCompletion.forInboundTask(mock(TaskManager.class), mock(Task.class), null));
     }
 
     public void testSyncSendResponseBatchIsForwarded() {
