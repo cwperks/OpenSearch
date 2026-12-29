@@ -33,8 +33,8 @@
 package org.opensearch.transport;
 
 import org.opensearch.Version;
-import org.opensearch.common.lease.Releasable;
 import org.opensearch.core.transport.TransportResponse;
+import org.opensearch.tasks.TaskCompletion;
 
 import java.io.IOException;
 import java.util.Optional;
@@ -47,11 +47,11 @@ import java.util.Optional;
 public class TaskTransportChannel implements TransportChannel {
 
     private final TransportChannel channel;
-    private final Releasable onTaskFinished;
+    private final TaskCompletion completion;
 
-    TaskTransportChannel(TransportChannel channel, Releasable onTaskFinished) {
+    TaskTransportChannel(TransportChannel channel, TaskCompletion completion) {
         this.channel = channel;
-        this.onTaskFinished = onTaskFinished;
+        this.completion = completion;
     }
 
     @Override
@@ -67,7 +67,7 @@ public class TaskTransportChannel implements TransportChannel {
     @Override
     public void sendResponse(TransportResponse response) throws IOException {
         try {
-            onTaskFinished.close();
+            completion.completeWithoutOutcome();
         } finally {
             channel.sendResponse(response);
         }
@@ -91,7 +91,7 @@ public class TaskTransportChannel implements TransportChannel {
     @Override
     public void completeStream() {
         try {
-            onTaskFinished.close();
+            completion.completeWithoutOutcome();
         } finally {
             channel.completeStream();
         }
@@ -100,7 +100,7 @@ public class TaskTransportChannel implements TransportChannel {
     @Override
     public void sendResponse(Exception exception) throws IOException {
         try {
-            onTaskFinished.close();
+            completion.completeWithoutOutcome();
         } finally {
             channel.sendResponse(exception);
         }

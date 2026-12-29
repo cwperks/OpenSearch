@@ -36,21 +36,19 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.opensearch.action.ActionRequest;
 import org.opensearch.action.ActionRequestValidationException;
-import org.opensearch.common.Nullable;
 import org.opensearch.common.annotation.PublicApi;
 import org.opensearch.common.lease.Releasable;
-import org.opensearch.common.lease.Releasables;
 import org.opensearch.common.util.concurrent.ThreadContext;
 import org.opensearch.core.action.ActionListener;
 import org.opensearch.core.action.ActionResponse;
 import org.opensearch.core.tasks.TaskCancelledException;
 import org.opensearch.core.tasks.TaskId;
 import org.opensearch.tasks.Task;
+import org.opensearch.tasks.TaskCompletion;
 import org.opensearch.tasks.TaskListener;
 import org.opensearch.tasks.TaskManager;
 import org.opensearch.tasks.TaskOutcome;
 
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -107,18 +105,14 @@ public abstract class TransportAction<Request extends ActionRequest, Response ex
             throw e;
         }
 
+        TaskCompletion completion = TaskCompletion.forLocalTask(taskManager, task, unregisterChildNode);
         ThreadContext.StoredContext storedContext = taskManager.taskExecutionStarted(task);
         try {
             execute(task, request, new ActionListener<Response>() {
-                // Guards the task-manager side effects so they run at most once per wrapper: if the
-                // delegate throws synchronously, RequestFilterChain.proceed re-invokes this wrapper's
-                // onFailure, which must still forward to the delegate but not unregister again.
-                private final AtomicBoolean taskEventsFired = new AtomicBoolean();
-
                 @Override
                 public void onResponse(Response response) {
                     try {
-                        unregisterOnce(taskEventsFired, unregisterChildNode, task, null);
+                        completion.complete(TaskOutcome.SUCCESS);
                     } finally {
                         listener.onResponse(response);
                     }
@@ -127,7 +121,7 @@ public abstract class TransportAction<Request extends ActionRequest, Response ex
                 @Override
                 public void onFailure(Exception e) {
                     try {
-                        unregisterOnce(taskEventsFired, unregisterChildNode, task, e);
+                        completion.complete(TaskOutcome.failure(e));
                     } finally {
                         listener.onFailure(e);
                     }
@@ -153,15 +147,14 @@ public abstract class TransportAction<Request extends ActionRequest, Response ex
             unregisterChildNode.close();
             throw e;
         }
+        TaskCompletion completion = TaskCompletion.forLocalTask(taskManager, task, unregisterChildNode);
         ThreadContext.StoredContext storedContext = taskManager.taskExecutionStarted(task);
         try {
             execute(task, request, new ActionListener<Response>() {
-                private final AtomicBoolean taskEventsFired = new AtomicBoolean();
-
                 @Override
                 public void onResponse(Response response) {
                     try {
-                        unregisterOnce(taskEventsFired, unregisterChildNode, task, null);
+                        completion.complete(TaskOutcome.SUCCESS);
                     } finally {
                         listener.onResponse(task, response);
                     }
@@ -170,7 +163,7 @@ public abstract class TransportAction<Request extends ActionRequest, Response ex
                 @Override
                 public void onFailure(Exception e) {
                     try {
-                        unregisterOnce(taskEventsFired, unregisterChildNode, task, e);
+                        completion.complete(TaskOutcome.failure(e));
                     } finally {
                         listener.onFailure(task, e);
                     }
@@ -180,15 +173,6 @@ public abstract class TransportAction<Request extends ActionRequest, Response ex
             storedContext.close();
         }
         return task;
-    }
-
-    private void unregisterOnce(AtomicBoolean taskEventsFired, Releasable unregisterChildNode, Task task, @Nullable Exception failure) {
-        if (taskEventsFired.compareAndSet(false, true)) {
-            Releasables.close(
-                unregisterChildNode,
-                () -> taskManager.unregister(task, failure == null ? TaskOutcome.SUCCESS : TaskOutcome.failure(failure))
-            );
-        }
     }
 
     /**
