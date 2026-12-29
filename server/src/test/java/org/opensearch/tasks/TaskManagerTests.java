@@ -78,6 +78,38 @@ public class TaskManagerTests extends OpenSearchTestCase {
     private ThreadPool threadPool;
     private AtomicReference<RunnableTaskExecutionListener> runnableTaskListener;
 
+    public void testTaskEventsSurviveListenerFailure() {
+        TaskManager manager = new TaskManager(Settings.EMPTY, threadPool, Collections.emptySet());
+        AtomicReference<Task> registered = new AtomicReference<>();
+        AtomicReference<TaskOutcome> completed = new AtomicReference<>();
+        manager.addTaskEventListeners(new TaskManager.TaskEventListeners() {
+            @Override
+            public void onTaskCompleted(Task task) {
+                throw new IllegalStateException("observer failed");
+            }
+        });
+        manager.addTaskEventListeners(new TaskManager.TaskEventListeners() {
+            @Override
+            public void onTaskRegistered(Task task) {
+                registered.set(task);
+            }
+
+            @Override
+            public void onTaskCompleted(Task task, TaskOutcome outcome) {
+                assertSame(registered.get(), task);
+                completed.set(outcome);
+            }
+        });
+        Task task = manager.register("transport", "test", new CancellableRequest("1"));
+        assertSame(task, registered.get());
+        assertSame(task, manager.unregister(task, TaskOutcome.SUCCESS));
+        assertNull(manager.getTask(task.getId()));
+        assertEquals(TaskOutcome.SUCCESS, completed.get());
+
+        manager.unregister(manager.register("transport", "test", new CancellableRequest("2")));
+        assertEquals(TaskOutcome.UNKNOWN, completed.get());
+    }
+
     @Before
     public void setupThreadPool() {
         runnableTaskListener = new AtomicReference<>();

@@ -8,8 +8,13 @@
 
 package org.opensearch.transport;
 
+import org.opensearch.core.tasks.TaskCancelledException;
 import org.opensearch.core.transport.TransportResponse;
+import org.opensearch.tasks.TaskOutcome;
 import org.opensearch.test.OpenSearchTestCase;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -30,7 +35,20 @@ public class TaskTransportChannelTests extends OpenSearchTestCase {
     public void setUp() throws Exception {
         super.setUp();
         delegate = mock(TransportChannel.class);
-        channel = new TaskTransportChannel(delegate, () -> {});
+        channel = new TaskTransportChannel(delegate, outcome -> {});
+    }
+
+    public void testOnlyTerminalResponsesFinishTasks() throws Exception {
+        List<TaskOutcome> outcomes = new ArrayList<>();
+        TaskTransportChannel stream = new TaskTransportChannel(delegate, outcomes::add);
+        stream.sendResponseBatch(mock(TransportResponse.class));
+        assertTrue(outcomes.isEmpty());
+        stream.completeStream();
+        stream.finish(TaskOutcome.FAILURE);
+        new TaskTransportChannel(delegate, outcomes::add).sendResponse(new IllegalArgumentException());
+        new TaskTransportChannel(delegate, outcomes::add).sendResponse(new TaskCancelledException("cancelled"));
+        new TaskTransportChannel(delegate, outcomes::add).sendResponse(mock(TransportResponse.class));
+        assertEquals(List.of(TaskOutcome.SUCCESS, TaskOutcome.FAILURE, TaskOutcome.CANCELLED, TaskOutcome.SUCCESS), outcomes);
     }
 
     public void testSyncSendResponseBatchIsForwarded() {

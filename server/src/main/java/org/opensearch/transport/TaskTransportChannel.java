@@ -33,11 +33,12 @@
 package org.opensearch.transport;
 
 import org.opensearch.Version;
-import org.opensearch.common.lease.Releasable;
 import org.opensearch.core.transport.TransportResponse;
+import org.opensearch.tasks.TaskOutcome;
 
 import java.io.IOException;
 import java.util.Optional;
+import java.util.function.Consumer;
 
 /**
  * Transport channel for tasks
@@ -47,9 +48,9 @@ import java.util.Optional;
 public class TaskTransportChannel implements TransportChannel {
 
     private final TransportChannel channel;
-    private final Releasable onTaskFinished;
+    private Consumer<TaskOutcome> onTaskFinished;
 
-    TaskTransportChannel(TransportChannel channel, Releasable onTaskFinished) {
+    TaskTransportChannel(TransportChannel channel, Consumer<TaskOutcome> onTaskFinished) {
         this.channel = channel;
         this.onTaskFinished = onTaskFinished;
     }
@@ -57,6 +58,15 @@ public class TaskTransportChannel implements TransportChannel {
     @Override
     public String getProfileName() {
         return channel.getProfileName();
+    }
+
+    // Sending a response can throw and trigger a second attempt to finish the same task.
+    synchronized void finish(TaskOutcome outcome) {
+        if (onTaskFinished != null) {
+            Consumer<TaskOutcome> callback = onTaskFinished;
+            onTaskFinished = null;
+            callback.accept(outcome);
+        }
     }
 
     @Override
@@ -67,7 +77,7 @@ public class TaskTransportChannel implements TransportChannel {
     @Override
     public void sendResponse(TransportResponse response) throws IOException {
         try {
-            onTaskFinished.close();
+            finish(TaskOutcome.SUCCESS);
         } finally {
             channel.sendResponse(response);
         }
@@ -91,7 +101,7 @@ public class TaskTransportChannel implements TransportChannel {
     @Override
     public void completeStream() {
         try {
-            onTaskFinished.close();
+            finish(TaskOutcome.SUCCESS);
         } finally {
             channel.completeStream();
         }
@@ -100,7 +110,7 @@ public class TaskTransportChannel implements TransportChannel {
     @Override
     public void sendResponse(Exception exception) throws IOException {
         try {
-            onTaskFinished.close();
+            finish(TaskOutcome.fromFailure(exception));
         } finally {
             channel.sendResponse(exception);
         }

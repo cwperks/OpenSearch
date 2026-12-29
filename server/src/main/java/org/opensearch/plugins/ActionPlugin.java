@@ -53,6 +53,7 @@ import org.opensearch.core.common.Strings;
 import org.opensearch.rest.RestController;
 import org.opensearch.rest.RestHandler;
 import org.opensearch.rest.RestHeaderDefinition;
+import org.opensearch.tasks.TaskManager;
 
 import java.util.Collection;
 import java.util.Collections;
@@ -78,6 +79,16 @@ import java.util.stream.Collectors;
  * @opensearch.api
  */
 public interface ActionPlugin {
+
+    /**
+     * Local task observers registered at node startup. Callbacks run inline and must be non-blocking.
+     * A single client request may create several tasks.
+     */
+    @ExperimentalApi
+    default List<TaskManager.TaskEventListeners> getTaskEventListeners() {
+        return List.of();
+    }
+
     /**
      * Actions added by this plugin.
      */

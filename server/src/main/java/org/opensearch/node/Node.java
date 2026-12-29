@@ -1506,6 +1506,9 @@ public class Node implements Closeable {
                 taskHeaders,
                 tracer
             );
+            for (ActionPlugin plugin : pluginsService.filterPlugins(ActionPlugin.class)) {
+                plugin.getTaskEventListeners().forEach(transportService.getTaskManager()::addTaskEventListeners);
+            }
             final Set<String> pluginActionPrefixes = actionModule.getPluginActionPrefixes();
             transportService.setAdditionalActionPrefixes(pluginActionPrefixes);
             final Optional<StreamTransportService> streamTransportService = streamTransport != null
