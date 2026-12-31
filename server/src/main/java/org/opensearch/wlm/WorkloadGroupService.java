@@ -617,10 +617,7 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
         if (workloadManagementSettings.getWlmMode() != WlmMode.ENABLED) {
             return null;
         }
-        if (workloadGroupId == null || workloadGroupId.equals(WorkloadGroupTask.DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get())) {
-            return null;
-        }
-        WorkloadGroup workloadGroup = getWorkloadGroupById(workloadGroupId);
+        WorkloadGroup workloadGroup = getNonDefaultWorkloadGroup(workloadGroupId);
         if (workloadGroup == null) {
             return null;
         }
