@@ -673,33 +673,7 @@ public class Metadata implements Iterable<IndexMetadata>, Diffable<Metadata>, To
             throw new IllegalArgumentException("alias [" + aliasOrIndex + "] does not have a write index");
         }
         AliasMetadata aliasMd = writeIndex.getAliases().get(result.getName());
-        if (aliasMd.indexRouting() != null) {
-            if (aliasMd.indexRouting().indexOf(',') != -1) {
-                throw new IllegalArgumentException(
-                    "index/alias ["
-                        + aliasOrIndex
-                        + "] provided with routing value ["
-                        + aliasMd.getIndexRouting()
-                        + "] that resolved to several routing values, rejecting operation"
-                );
-            }
-            if (routing != null) {
-                if (!routing.equals(aliasMd.indexRouting())) {
-                    throw new IllegalArgumentException(
-                        "Alias ["
-                            + aliasOrIndex
-                            + "] has index routing associated with it ["
-                            + aliasMd.indexRouting()
-                            + "], and was provided with routing value ["
-                            + routing
-                            + "], rejecting operation"
-                    );
-                }
-            }
-            // Alias routing overrides the parent routing (if any).
-            return aliasMd.indexRouting();
-        }
-        return routing;
+        return resolveAliasRouting(aliasOrIndex, aliasMd, routing);
     }
 
     /**
@@ -721,33 +695,35 @@ public class Metadata implements Iterable<IndexMetadata>, Diffable<Metadata>, To
             rejectSingleIndexOperation(aliasOrIndex, result);
         }
         AliasMetadata aliasMd = alias.getFirstAliasMetadata();
-        if (aliasMd.indexRouting() != null) {
-            if (aliasMd.indexRouting().indexOf(',') != -1) {
-                throw new IllegalArgumentException(
-                    "index/alias ["
-                        + aliasOrIndex
-                        + "] provided with routing value ["
-                        + aliasMd.getIndexRouting()
-                        + "] that resolved to several routing values, rejecting operation"
-                );
-            }
-            if (routing != null) {
-                if (!routing.equals(aliasMd.indexRouting())) {
-                    throw new IllegalArgumentException(
-                        "Alias ["
-                            + aliasOrIndex
-                            + "] has index routing associated with it ["
-                            + aliasMd.indexRouting()
-                            + "], and was provided with routing value ["
-                            + routing
-                            + "], rejecting operation"
-                    );
-                }
-            }
-            // Alias routing overrides the parent routing (if any).
-            return aliasMd.indexRouting();
+        return resolveAliasRouting(aliasOrIndex, aliasMd, routing);
+    }
+
+    private static String resolveAliasRouting(String aliasOrIndex, AliasMetadata alias, @Nullable String routing) {
+        String aliasRouting = alias.indexRouting();
+        if (aliasRouting == null) {
+            return routing;
         }
-        return routing;
+        if (aliasRouting.indexOf(',') != -1) {
+            throw new IllegalArgumentException(
+                "index/alias ["
+                    + aliasOrIndex
+                    + "] provided with routing value ["
+                    + aliasRouting
+                    + "] that resolved to several routing values, rejecting operation"
+            );
+        }
+        if (routing != null && !routing.equals(aliasRouting)) {
+            throw new IllegalArgumentException(
+                "Alias ["
+                    + aliasOrIndex
+                    + "] has index routing associated with it ["
+                    + aliasRouting
+                    + "], and was provided with routing value ["
+                    + routing
+                    + "], rejecting operation"
+            );
+        }
+        return aliasRouting;
     }
 
     private void rejectSingleIndexOperation(String aliasOrIndex, IndexAbstraction result) {
