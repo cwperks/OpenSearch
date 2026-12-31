@@ -54,7 +54,7 @@ final class ThrottleAdmissionPolicy implements WorkloadGroupAdmissionPolicy {
     /** Applies to searches and scroll pages in a group that configures throttling. */
     @Override
     public boolean appliesTo(WorkloadGroupTask task, ActionRequest request) {
-        return workloadGroupService.configuresThrottling(task.getWorkloadGroupId());
+        return workloadGroupService.configuresThrottling(task.assignedWorkloadGroupId());
     }
 
     @Override

@@ -45,19 +45,23 @@ final class ResourceLimitAdmissionPolicy implements WorkloadGroupAdmissionPolicy
      */
     @Override
     public boolean appliesTo(WorkloadGroupTask task, ActionRequest request) {
-        return request instanceof SearchScrollRequest == false && workloadGroupService.enforcesResourceLimits(task.getWorkloadGroupId());
+        return request instanceof SearchScrollRequest == false
+            && workloadGroupService.enforcesResourceLimits(task.assignedWorkloadGroupId());
     }
 
     @Override
     public void admit(WorkloadGroupTask task, ActionRequest request, ActionListener<Releasable> listener) {
         try {
-            workloadGroupService.rejectIfNeeded(task.getWorkloadGroupId());
+            workloadGroupService.rejectIfNeeded(task.assignedWorkloadGroupId());
         } catch (OpenSearchRejectedExecutionException e) {
             listener.onFailure(e);
             return;
         } catch (Exception e) {
             // Fail open, like the throttle: an error evaluating resource limits must not fail the search.
-            logger.debug(() -> "Skipping resource limit check for workload group [" + task.getWorkloadGroupId() + "] due to an error", e);
+            logger.debug(
+                () -> "Skipping resource limit check for workload group [" + task.assignedWorkloadGroupId() + "] due to an error",
+                e
+            );
         }
         listener.onResponse(NOOP_PERMIT);
     }

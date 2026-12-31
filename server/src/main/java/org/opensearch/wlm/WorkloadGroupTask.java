@@ -38,9 +38,16 @@ public class WorkloadGroupTask extends CancellableTask {
      * Part of the contract with whichever plugin supplies the principal, so it is named rather than spelled inline.
      */
     public static final String WORKLOAD_GROUP_PRINCIPAL_SUBFIELD_DELIMITER = "|";
+    /** Historical accounting key for tasks without a workload group. */
     public static final Supplier<String> DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER = () -> "DEFAULT_WORKLOAD_GROUP";
     private final LongSupplier nanoTimeSupplier;
-    private volatile String workloadGroupId;
+
+    // Publish initialization and membership together. A null assignment means tagging has not run yet.
+    private record Assignment(String groupId) {
+        private static final Assignment UNGROUPED = new Assignment(null);
+    }
+
+    private volatile Assignment assignment;
     private volatile String throttlePrincipal;
     private volatile boolean throttleCounted;
     private volatile boolean admissionRejected;
@@ -77,15 +84,22 @@ public class WorkloadGroupTask extends CancellableTask {
     }
 
     /**
-     * This method should always be called after calling setWorkloadGroupId at least once on this object
-     * @return task workloadGroupId
+     * Returns the accounting ID, including the historical default key for ungrouped tasks.
+     * Call only after {@link #setWorkloadGroupId(ThreadContext)}.
      */
     public final String getWorkloadGroupId() {
-        final String id = workloadGroupId;
-        if (id == null) {
+        final Assignment current = assignment;
+        if (current == null) {
             logger.warn("WorkloadGroup _id can't be null, It should be set before accessing it. This is abnormal behaviour ");
+            return null;
         }
-        return id;
+        return current.groupId() == null ? DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get() : current.groupId();
+    }
+
+    /** Returns the assigned ID for policy decisions, or null when no group was assigned. */
+    final String assignedWorkloadGroupId() {
+        final Assignment current = assignment;
+        return current == null ? null : current.groupId();
     }
 
     /**
@@ -95,7 +109,11 @@ public class WorkloadGroupTask extends CancellableTask {
      */
     public final void setWorkloadGroupId(final ThreadContext threadContext) {
         final String headerValue = threadContext == null ? null : threadContext.getHeader(WORKLOAD_GROUP_ID_HEADER);
-        this.workloadGroupId = headerValue == null ? DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get() : headerValue;
+        assignment = isUngrouped(headerValue) ? Assignment.UNGROUPED : new Assignment(headerValue);
+    }
+
+    static boolean isUngrouped(String id) {
+        return id == null || DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get().equals(id);
     }
 
     /**
@@ -166,8 +184,9 @@ public class WorkloadGroupTask extends CancellableTask {
         return nanoTimeSupplier.getAsLong() - getStartTimeNanos();
     }
 
+    /** Whether tagging has completed, including when the task is ungrouped. */
     public boolean isWorkloadGroupSet() {
-        return workloadGroupId != null;
+        return assignment != null;
     }
 
     @Override

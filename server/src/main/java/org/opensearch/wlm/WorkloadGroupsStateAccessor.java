@@ -20,6 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class WorkloadGroupsStateAccessor {
     // Concurrent: the cluster-applier thread updates while request threads read.
     private final Map<String, WorkloadGroupState> workloadGroupStateMap;
+    private final WorkloadGroupState ungroupedState;
 
     public WorkloadGroupsStateAccessor() {
         this(new ConcurrentHashMap<>());
@@ -27,6 +28,11 @@ public class WorkloadGroupsStateAccessor {
 
     public WorkloadGroupsStateAccessor(Map<String, WorkloadGroupState> workloadGroupStateMap) {
         this.workloadGroupStateMap = workloadGroupStateMap;
+        // Stats and resource usage tracking share the historical key, not a configured workload group.
+        this.ungroupedState = workloadGroupStateMap.computeIfAbsent(
+            WorkloadGroupTask.DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get(),
+            ignored -> new WorkloadGroupState()
+        );
     }
 
     /**
@@ -37,19 +43,10 @@ public class WorkloadGroupsStateAccessor {
     }
 
     /**
-     * return WorkloadGroupState for the given workloadGroupId
-     * @param workloadGroupId may be null when a request carried no workload group header
-     * @return WorkloadGroupState for the given workloadGroupId, if id is invalid return default workload group state
+     * Returns accounting state, counting missing and unknown group IDs as ungrouped.
      */
     public WorkloadGroupState getWorkloadGroupState(String workloadGroupId) {
-        // ConcurrentHashMap rejects a null key, and an untagged request has no id; fall back to DEFAULT.
-        if (workloadGroupId == null) {
-            return workloadGroupStateMap.get(WorkloadGroupTask.DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get());
-        }
-        return workloadGroupStateMap.getOrDefault(
-            workloadGroupId,
-            workloadGroupStateMap.get(WorkloadGroupTask.DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get())
-        );
+        return workloadGroupId == null ? ungroupedState : workloadGroupStateMap.getOrDefault(workloadGroupId, ungroupedState);
     }
 
     /**
