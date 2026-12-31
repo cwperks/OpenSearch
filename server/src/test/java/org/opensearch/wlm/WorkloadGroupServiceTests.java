@@ -651,6 +651,13 @@ public class WorkloadGroupServiceTests extends OpenSearchTestCase {
         mockThreadPool.shutdown();
     }
 
+    public void testMissingAndDefaultIdsSkipClusterStateLookup() {
+        Mockito.clearInvocations(mockClusterService);
+        assertNull(workloadGroupService.getWorkloadGroupById(null));
+        assertNull(workloadGroupService.getWorkloadGroupById(WorkloadGroupTask.DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get()));
+        verify(mockClusterService, never()).state();
+    }
+
     public void testGetCurrentWorkloadGroupReturnsNullWhenHeaderMissing() {
         ThreadContext threadContext = new ThreadContext(Settings.EMPTY);
         when(mockThreadPool.getThreadContext()).thenReturn(threadContext);

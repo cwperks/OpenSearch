@@ -76,6 +76,10 @@ public class WorkloadGroupTask extends CancellableTask {
         this.nanoTimeSupplier = nanoTimeSupplier;
     }
 
+    static boolean isDefaultWorkloadGroup(String workloadGroupId) {
+        return DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get().equals(workloadGroupId);
+    }
+
     /**
      * This method should always be called after calling setWorkloadGroupId at least once on this object
      * @return task workloadGroupId
