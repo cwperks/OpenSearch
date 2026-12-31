@@ -41,13 +41,24 @@ public class WorkloadGroupTaskTests extends OpenSearchTestCase {
     }
 
     public void testSuccessfulSetWorkloadGroupId() {
+        assertFalse(sut.isWorkloadGroupSet());
         sut.setWorkloadGroupId(threadPool.getThreadContext());
+        assertTrue(sut.isWorkloadGroupSet());
+        assertNull(sut.assignedWorkloadGroupId());
         assertEquals(DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get(), sut.getWorkloadGroupId());
 
         threadPool.getThreadContext().putHeader(WORKLOAD_GROUP_ID_HEADER, "akfanglkaglknag2332");
 
         sut.setWorkloadGroupId(threadPool.getThreadContext());
+        assertEquals("akfanglkaglknag2332", sut.assignedWorkloadGroupId());
         assertEquals("akfanglkaglknag2332", sut.getWorkloadGroupId());
+    }
+
+    public void testLegacyAccountingKeyDoesNotAssignMembership() {
+        threadPool.getThreadContext().putHeader(WORKLOAD_GROUP_ID_HEADER, DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get());
+        sut.setWorkloadGroupId(threadPool.getThreadContext());
+        assertNull(sut.assignedWorkloadGroupId());
+        assertEquals(DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get(), sut.getWorkloadGroupId());
     }
 
     @SuppressWarnings("unchecked")

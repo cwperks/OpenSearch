@@ -438,6 +438,24 @@ public class WorkloadGroupServiceTests extends OpenSearchTestCase {
         assertEquals(0, workloadGroupState.totalRejections.count());
     }
 
+    public void testGroupWithoutRegisteredStateDoesNotRejectBasedOnUngroupedUsage() {
+        when(mockWorkloadManagementSettings.getWlmMode()).thenReturn(WlmMode.ENABLED);
+        workloadGroupService.getActiveWorkloadGroups()
+            .add(
+                getWorkloadGroup(
+                    "group",
+                    WORKLOAD_GROUP_ID,
+                    MutableWorkloadGroupFragment.ResiliencyMode.ENFORCED,
+                    Map.of(ResourceType.CPU, 0.1)
+                )
+            );
+        WorkloadGroupState ungrouped = mockWorkloadGroupsStateAccessor.getWorkloadGroupState(null);
+        ungrouped.getResourceState().get(ResourceType.CPU).setLastRecordedUsage(1.0);
+
+        workloadGroupService.rejectIfNeeded(WORKLOAD_GROUP_ID);
+        assertEquals(0, ungrouped.totalRejections.count());
+    }
+
     public void testRejectIfNeeded_whenWorkloadGroupIsAbsentFromActiveWorkloadGroups() {
         Set<WorkloadGroup> activeWorkloadGroups = getActiveWorkloadGroups(
             "otherWorkloadGroup",
@@ -649,6 +667,17 @@ public class WorkloadGroupServiceTests extends OpenSearchTestCase {
         assertEquals(1, workloadGroupState.totalCompletions.count());
 
         mockThreadPool.shutdown();
+    }
+
+    public void testOnlyInitializedUngroupedTasksCountTowardsNodeStats() {
+        SearchTask task = new SearchTask(13, "", "", () -> "", null, null);
+        workloadGroupService.onTaskCompleted(task);
+        task.setWorkloadGroupId(mockThreadPool.getThreadContext());
+        workloadGroupService.onTaskCompleted(task);
+
+        String statsKey = WorkloadGroupTask.DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get();
+        assertEquals(1, workloadGroupService.nodeStats(Set.of(statsKey), null).getStats().get(statsKey).getCompletions());
+        assertTrue(workloadGroupService.getActiveWorkloadGroups().isEmpty());
     }
 
     public void testGetCurrentWorkloadGroupReturnsNullWhenHeaderMissing() {

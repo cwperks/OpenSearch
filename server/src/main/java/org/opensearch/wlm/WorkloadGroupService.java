@@ -171,7 +171,6 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
         this.workloadGroupsStateAccessor = workloadGroupsStateAccessor;
         this.nodeThrottleService = new WorkloadGroupNodeThrottleService(threadPool, queueService, this::getWorkloadGroupById);
         activeWorkloadGroups.forEach(workloadGroup -> this.workloadGroupsStateAccessor.addNewWorkloadGroup(workloadGroup.get_id()));
-        this.workloadGroupsStateAccessor.addNewWorkloadGroup(WorkloadGroupTask.DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get());
         this.clusterService.addListener(this);
     }
 
@@ -295,13 +294,7 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
      * @param workloadGroupId workload group identifier
      */
     public void incrementFailuresFor(final String workloadGroupId) {
-        WorkloadGroupState workloadGroupState = workloadGroupsStateAccessor.getWorkloadGroupState(workloadGroupId);
-        // This can happen if the request failed for a deleted workload group
-        // or new workloadGroup is being created and has not been acknowledged yet
-        if (workloadGroupState == null) {
-            return;
-        }
-        workloadGroupState.failures.inc();
+        workloadGroupsStateAccessor.getWorkloadGroupState(workloadGroupId).failures.inc();
     }
 
     /**
@@ -360,8 +353,8 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
             return;
         }
 
-        if (workloadGroupId == null || workloadGroupId.equals(WorkloadGroupTask.DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get())) return;
-        WorkloadGroupState workloadGroupState = workloadGroupsStateAccessor.getWorkloadGroupState(workloadGroupId);
+        if (WorkloadGroupTask.isUngrouped(workloadGroupId)) return;
+        WorkloadGroupState workloadGroupState = workloadGroupsStateAccessor.getWorkloadGroupStateMap().get(workloadGroupId);
 
         // This can happen if the request failed for a deleted workload group
         // or new workloadGroup is being created and has not been acknowledged yet or invalid workload group id
@@ -457,11 +450,12 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
      *                 {@link org.opensearch.core.tasks.TaskCancelledException} if the task is cancelled while queued
      */
     public void acquireThrottlePermit(WorkloadGroupTask task, BooleanSupplier parentAlreadyCounted, ActionListener<Releasable> listener) {
+        final String workloadGroupId = task.assignedWorkloadGroupId();
         final ThrottlePlan plan;
         try {
-            plan = resolveThrottlePlan(task.getWorkloadGroupId(), task.getThrottlePrincipal());
+            plan = resolveThrottlePlan(workloadGroupId, task.getThrottlePrincipal());
         } catch (Exception e) {
-            logger.debug(() -> "Skipping throttle for workload group [" + task.getWorkloadGroupId() + "] due to an error", e);
+            logger.debug(() -> "Skipping throttle for workload group [" + workloadGroupId + "] due to an error", e);
             listener.onResponse(null);
             return;
         }
@@ -473,7 +467,7 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
         try {
             inherited = parentAlreadyCounted.getAsBoolean();
         } catch (Exception e) {
-            logger.debug(() -> "Skipping throttle for workload group [" + task.getWorkloadGroupId() + "] due to an error", e);
+            logger.debug(() -> "Skipping throttle for workload group [" + workloadGroupId + "] due to an error", e);
             listener.onResponse(null);
             return;
         }
@@ -489,10 +483,7 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
             try {
                 localPermit = nodeThrottleService.tryAcquire(groupId, plan.bucketKey(), plan.nodeLimit());
             } catch (Exception e) {
-                logger.debug(
-                    () -> "Skipping node-level throttle for workload group [" + task.getWorkloadGroupId() + "] due to an error",
-                    e
-                );
+                logger.debug(() -> "Skipping node-level throttle for workload group [" + workloadGroupId + "] due to an error", e);
                 listener.onResponse(null);
                 return;
             }
@@ -529,7 +520,7 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
             } else {
                 // The shared tier could not answer: fail closed so shared_limit is never silently exceeded (MONITOR admits).
                 if (WorkloadGroupSharedThrottleService.isUnavailable(e) == false) {
-                    logger.debug(() -> "Shared throttle for workload group [" + task.getWorkloadGroupId() + "] failed", e);
+                    logger.debug(() -> "Shared throttle for workload group [" + workloadGroupId + "] failed", e);
                 }
                 deliverThrottleBreach(plan, true, false, task, listener);
             }
@@ -615,9 +606,6 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
 
     private ThrottlePlan resolveThrottlePlan(String workloadGroupId, String principal) {
         if (workloadManagementSettings.getWlmMode() != WlmMode.ENABLED) {
-            return null;
-        }
-        if (workloadGroupId == null || workloadGroupId.equals(WorkloadGroupTask.DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get())) {
             return null;
         }
         WorkloadGroup workloadGroup = getWorkloadGroupById(workloadGroupId);
@@ -759,12 +747,21 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
     }
 
     /**
-     * Returns the workload group with the given ID, or null if not found.
-     * @param workloadGroupId the workload group identifier
-     * @return the WorkloadGroup or null
+     * Returns the configured workload group, or {@code null} for a missing, default or unknown ID.
+     * The default group is used for accounting and has no configuration in cluster metadata.
      */
     public WorkloadGroup getWorkloadGroupById(String workloadGroupId) {
+        if (WorkloadGroupTask.isUngrouped(workloadGroupId)) {
+            return null;
+        }
         return clusterService.state().metadata().workloadGroups().get(workloadGroupId);
+    }
+
+    /**
+     * Returns the configured workload group for the current request, or {@code null} if none applies.
+     */
+    public WorkloadGroup getCurrentWorkloadGroup() {
+        return getWorkloadGroupById(threadPool.getThreadContext().getHeader(WorkloadGroupTask.WORKLOAD_GROUP_ID_HEADER));
     }
 
     /**
@@ -772,7 +769,7 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
      * not in MONITOR mode. Backs {@link ResourceLimitAdmissionPolicy#appliesTo}.
      */
     public boolean enforcesResourceLimits(String workloadGroupId) {
-        WorkloadGroup workloadGroup = getNonDefaultWorkloadGroup(workloadGroupId);
+        WorkloadGroup workloadGroup = getWorkloadGroupById(workloadGroupId);
         return workloadGroup != null && workloadGroup.getResiliencyMode() != MutableWorkloadGroupFragment.ResiliencyMode.MONITOR;
     }
 
@@ -781,29 +778,9 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
      * {@link ThrottleAdmissionPolicy#appliesTo}; keep in step with the first checks of {@code resolveThrottlePlan}.
      */
     public boolean configuresThrottling(String workloadGroupId) {
-        WorkloadGroup workloadGroup = getNonDefaultWorkloadGroup(workloadGroupId);
+        WorkloadGroup workloadGroup = getWorkloadGroupById(workloadGroupId);
         Settings throttling = workloadGroup == null ? null : workloadGroup.getMutableWorkloadGroupFragment().getThrottling();
         return throttling != null && throttling.isEmpty() == false;
-    }
-
-    private WorkloadGroup getNonDefaultWorkloadGroup(String workloadGroupId) {
-        if (workloadGroupId == null || workloadGroupId.equals(WorkloadGroupTask.DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get())) {
-            return null;
-        }
-        return getWorkloadGroupById(workloadGroupId);
-    }
-
-    /**
-     * Returns the workload group attached to the calling thread context, or null if the current
-     * request does not map to a workload group (no header set, or the referenced group does not
-     * exist).
-     */
-    public WorkloadGroup getCurrentWorkloadGroup() {
-        String workloadGroupId = threadPool.getThreadContext().getHeader(WorkloadGroupTask.WORKLOAD_GROUP_ID_HEADER);
-        if (workloadGroupId == null) {
-            return null;
-        }
-        return getWorkloadGroupById(workloadGroupId);
     }
 
     public Set<WorkloadGroup> getDeletedWorkloadGroups() {
@@ -817,12 +794,11 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
      */
     public boolean shouldSBPHandle(Task t) {
         WorkloadGroupTask task = (WorkloadGroupTask) t;
-        boolean isInvalidWorkloadGroupTask = true;
-        if (task.isWorkloadGroupSet() && !WorkloadGroupTask.DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get().equals(task.getWorkloadGroupId())) {
-            isInvalidWorkloadGroupTask = activeWorkloadGroups.stream()
-                .noneMatch(workloadGroup -> workloadGroup.get_id().equals(task.getWorkloadGroupId()));
-        }
-        return workloadManagementSettings.getWlmMode() != WlmMode.ENABLED || isInvalidWorkloadGroupTask;
+        return workloadManagementSettings.getWlmMode() != WlmMode.ENABLED || isActiveGroup(task.assignedWorkloadGroupId()) == false;
+    }
+
+    private boolean isActiveGroup(String groupId) {
+        return groupId != null && activeWorkloadGroups.stream().anyMatch(group -> group.get_id().equals(groupId));
     }
 
     @Override
@@ -834,16 +810,7 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
         if (workloadGroupTask.isAdmissionRejected()) {
             return;
         }
-        String workloadGroupId = workloadGroupTask.getWorkloadGroupId();
-
-        // set the default workloadGroupId if not existing in the active workload groups
-        String finalWorkloadGroupId = workloadGroupId;
-        boolean exists = activeWorkloadGroups.stream().anyMatch(workloadGroup -> workloadGroup.get_id().equals(finalWorkloadGroupId));
-
-        if (!exists) {
-            workloadGroupId = WorkloadGroupTask.DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get();
-        }
-
-        workloadGroupsStateAccessor.getWorkloadGroupState(workloadGroupId).totalCompletions.inc();
+        String groupId = workloadGroupTask.assignedWorkloadGroupId();
+        workloadGroupsStateAccessor.getWorkloadGroupState(isActiveGroup(groupId) ? groupId : null).totalCompletions.inc();
     }
 }
