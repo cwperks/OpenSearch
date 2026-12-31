@@ -360,7 +360,7 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
             return;
         }
 
-        if (workloadGroupId == null || workloadGroupId.equals(WorkloadGroupTask.DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get())) return;
+        if (workloadGroupId == null || WorkloadGroupTask.isDefaultWorkloadGroup(workloadGroupId)) return;
         WorkloadGroupState workloadGroupState = workloadGroupsStateAccessor.getWorkloadGroupState(workloadGroupId);
 
         // This can happen if the request failed for a deleted workload group
@@ -617,9 +617,6 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
         if (workloadManagementSettings.getWlmMode() != WlmMode.ENABLED) {
             return null;
         }
-        if (workloadGroupId == null || workloadGroupId.equals(WorkloadGroupTask.DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get())) {
-            return null;
-        }
         WorkloadGroup workloadGroup = getWorkloadGroupById(workloadGroupId);
         if (workloadGroup == null) {
             return null;
@@ -759,12 +756,21 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
     }
 
     /**
-     * Returns the workload group with the given ID, or null if not found.
-     * @param workloadGroupId the workload group identifier
-     * @return the WorkloadGroup or null
+     * Returns the configured workload group, or {@code null} for a missing, default or unknown ID.
+     * The default group is used for accounting and has no configuration in cluster metadata.
      */
     public WorkloadGroup getWorkloadGroupById(String workloadGroupId) {
+        if (workloadGroupId == null || WorkloadGroupTask.isDefaultWorkloadGroup(workloadGroupId)) {
+            return null;
+        }
         return clusterService.state().metadata().workloadGroups().get(workloadGroupId);
+    }
+
+    /**
+     * Returns the configured workload group for the current request, or {@code null} if none applies.
+     */
+    public WorkloadGroup getCurrentWorkloadGroup() {
+        return getWorkloadGroupById(threadPool.getThreadContext().getHeader(WorkloadGroupTask.WORKLOAD_GROUP_ID_HEADER));
     }
 
     /**
@@ -772,7 +778,7 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
      * not in MONITOR mode. Backs {@link ResourceLimitAdmissionPolicy#appliesTo}.
      */
     public boolean enforcesResourceLimits(String workloadGroupId) {
-        WorkloadGroup workloadGroup = getNonDefaultWorkloadGroup(workloadGroupId);
+        WorkloadGroup workloadGroup = getWorkloadGroupById(workloadGroupId);
         return workloadGroup != null && workloadGroup.getResiliencyMode() != MutableWorkloadGroupFragment.ResiliencyMode.MONITOR;
     }
 
@@ -781,29 +787,9 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
      * {@link ThrottleAdmissionPolicy#appliesTo}; keep in step with the first checks of {@code resolveThrottlePlan}.
      */
     public boolean configuresThrottling(String workloadGroupId) {
-        WorkloadGroup workloadGroup = getNonDefaultWorkloadGroup(workloadGroupId);
+        WorkloadGroup workloadGroup = getWorkloadGroupById(workloadGroupId);
         Settings throttling = workloadGroup == null ? null : workloadGroup.getMutableWorkloadGroupFragment().getThrottling();
         return throttling != null && throttling.isEmpty() == false;
-    }
-
-    private WorkloadGroup getNonDefaultWorkloadGroup(String workloadGroupId) {
-        if (workloadGroupId == null || workloadGroupId.equals(WorkloadGroupTask.DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get())) {
-            return null;
-        }
-        return getWorkloadGroupById(workloadGroupId);
-    }
-
-    /**
-     * Returns the workload group attached to the calling thread context, or null if the current
-     * request does not map to a workload group (no header set, or the referenced group does not
-     * exist).
-     */
-    public WorkloadGroup getCurrentWorkloadGroup() {
-        String workloadGroupId = threadPool.getThreadContext().getHeader(WorkloadGroupTask.WORKLOAD_GROUP_ID_HEADER);
-        if (workloadGroupId == null) {
-            return null;
-        }
-        return getWorkloadGroupById(workloadGroupId);
     }
 
     public Set<WorkloadGroup> getDeletedWorkloadGroups() {
@@ -818,7 +804,7 @@ public class WorkloadGroupService extends AbstractLifecycleComponent
     public boolean shouldSBPHandle(Task t) {
         WorkloadGroupTask task = (WorkloadGroupTask) t;
         boolean isInvalidWorkloadGroupTask = true;
-        if (task.isWorkloadGroupSet() && !WorkloadGroupTask.DEFAULT_WORKLOAD_GROUP_ID_SUPPLIER.get().equals(task.getWorkloadGroupId())) {
+        if (task.isWorkloadGroupSet() && WorkloadGroupTask.isDefaultWorkloadGroup(task.getWorkloadGroupId()) == false) {
             isInvalidWorkloadGroupTask = activeWorkloadGroups.stream()
                 .noneMatch(workloadGroup -> workloadGroup.get_id().equals(task.getWorkloadGroupId()));
         }
