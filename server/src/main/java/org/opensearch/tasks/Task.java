@@ -197,14 +197,13 @@ public class Task {
             status = getStatus();
         }
         if (excludeStats == false) {
-            resourceStats = new TaskResourceStats(new HashMap<>() {
-                {
-                    put(TOTAL, getTotalResourceStats());
-                    put(AVERAGE, getAverageResourceStats());
-                    put(MIN, getMinResourceStats());
-                    put(MAX, getMaxResourceStats());
-                }
-            }, getThreadUsage());
+            // An anonymous map initialized with instance methods would retain the entire task.
+            Map<String, TaskResourceUsage> usage = new HashMap<>();
+            usage.put(TOTAL, getTotalResourceStats());
+            usage.put(AVERAGE, getAverageResourceStats());
+            usage.put(MIN, getMinResourceStats());
+            usage.put(MAX, getMaxResourceStats());
+            resourceStats = new TaskResourceStats(usage, getThreadUsage());
         }
         return taskInfo(localNodeId, description, status, resourceStats);
     }

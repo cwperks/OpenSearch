@@ -44,11 +44,44 @@ import org.opensearch.test.OpenSearchTestCase;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 
 import static org.opensearch.tasks.TaskInfoTests.randomResourceStats;
 
 public class TaskTests extends OpenSearchTestCase {
+
+    public void testTaskInfoHeadersAreDetachedFromTask() {
+        Map<String, String> headers = new HashMap<>();
+        headers.put(Task.X_OPAQUE_ID, "original");
+        Task task = new Task(1, "transport", "action", "description", TaskId.EMPTY_TASK_ID, headers);
+
+        TaskInfo summary = task.taskInfo("node", false);
+        TaskInfo details = task.taskInfo("node", true);
+        summary.getHeaders().put(Task.X_OPAQUE_ID, "observer");
+
+        assertEquals("original", task.getHeader(Task.X_OPAQUE_ID));
+        assertEquals("original", details.getHeaders().get(Task.X_OPAQUE_ID));
+        headers.clear();
+        assertEquals("original", details.getHeaders().get(Task.X_OPAQUE_ID));
+        assertEquals("observer", summary.getHeaders().get(Task.X_OPAQUE_ID));
+    }
+
+    public void testDetailedTaskInfoCapturesResourceUsageAtObservation() {
+        Task task = new Task(1, "transport", "action", "description", TaskId.EMPTY_TASK_ID, Map.of());
+        task.startThreadResourceTracking(1, ResourceStatsType.WORKER_STATS, new ResourceUsageMetric(ResourceStats.CPU, 10));
+        task.updateThreadResourceStats(1, ResourceStatsType.WORKER_STATS, new ResourceUsageMetric(ResourceStats.CPU, 15));
+        TaskInfo details = task.taskInfo("node", true);
+        task.stopThreadResourceTracking(1, ResourceStatsType.WORKER_STATS, new ResourceUsageMetric(ResourceStats.CPU, 30));
+
+        assertNull(task.taskInfo("node", false).getResourceStats());
+        assertEquals(20L, task.getTotalResourceStats().getCpuTimeInNanos());
+        var usage = details.getResourceStats().getResourceUsageInfo();
+        assertEquals(5L, usage.get("total").getCpuTimeInNanos());
+        assertEquals(5L, usage.get("average").getCpuTimeInNanos());
+        assertEquals(5L, usage.get("min").getCpuTimeInNanos());
+        assertEquals(5L, usage.get("max").getCpuTimeInNanos());
+    }
 
     public void testTaskInfoToString() {
         String nodeId = randomAlphaOfLength(10);

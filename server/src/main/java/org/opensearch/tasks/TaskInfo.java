@@ -52,6 +52,7 @@ import org.opensearch.core.xcontent.XContentParser;
 
 import java.io.IOException;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -156,7 +157,8 @@ public final class TaskInfo implements Writeable, ToXContentFragment {
         this.cancellable = cancellable;
         this.cancelled = cancelled;
         this.parentTaskId = parentTaskId;
-        this.headers = headers;
+        // Keep the snapshot independent of the running task while allowing callers to edit their copy.
+        this.headers = headers == null ? null : new HashMap<>(headers);
         this.resourceStats = resourceStats;
         this.cancellationStartTime = cancellationStartTime;
     }
@@ -287,7 +289,7 @@ public final class TaskInfo implements Writeable, ToXContentFragment {
     }
 
     /**
-     * Returns the task headers
+     * Returns the headers held by this snapshot. Changes do not affect the running task.
      */
     public Map<String, String> getHeaders() {
         return headers;
